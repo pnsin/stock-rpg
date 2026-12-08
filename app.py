@@ -470,12 +470,15 @@ with tab3:
     recs = load_records()
     if len(recs):
         st.divider()
-        st.subheader("📝 누적 기록")
-        r1, r2, r3 = st.columns(3)
-        r1.metric("기록 수", len(recs))
-        r2.metric("내 평균 점수", f"{pd.to_numeric(recs['내점수'], errors='coerce').mean():.0f}")
-        r3.metric("공식 평균 점수", f"{pd.to_numeric(recs['공식점수'], errors='coerce').mean():.0f}")
-        st.dataframe(recs.iloc[::-1], width="stretch", hide_index=True)
+        st.markdown("### 📝 누적 기록")
+        stat_row([
+            ("기록 수", f"{len(recs)}회", ""),
+            ("내 평균", f"{pd.to_numeric(recs['내점수'], errors='coerce').mean():.0f}점", ""),
+            ("공식 평균", f"{pd.to_numeric(recs['공식점수'], errors='coerce').mean():.0f}점", ""),
+        ])
+        with st.expander("기록 전체 보기"):
+            cols = [c for c in ["기록시각", "기준달", "내점수", "공식점수"] if c in recs.columns]
+            st.dataframe(recs.iloc[::-1][cols], width="stretch", hide_index=True)
 
 # ------------------------------------------------------------------ 탭4 백테스트
 with tab4:
