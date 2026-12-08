@@ -1,4 +1,4 @@
-"""S&P500 주식 RPG - 텍스트 중심 월간 랭킹 & 예측 게임 (Streamlit)
+"""월간 랭킹 & 예측 대시보드 (Streamlit)
 
 실행:  streamlit run app.py
 """
@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="S&P500 주식 RPG", page_icon="⚔️", layout="wide")
+st.set_page_config(page_title="대시보드", page_icon="📊", layout="wide")
 
 
 # ------------------------------------------------------------------ 비밀번호
@@ -65,7 +65,7 @@ DEMO_SECTORS = list(SECTOR_CLASS.keys())
 
 
 # ------------------------------------------------------------------ 데이터
-@st.cache_data(ttl=60 * 60 * 24, show_spinner="S&P500 종목 목록 가져오는 중...")
+@st.cache_data(ttl=60 * 60 * 24, show_spinner="목록 가져오는 중...")
 def load_universe():
     import requests
 
@@ -170,7 +170,6 @@ def level(score: float) -> str:
 
 
 # ------------------------------------------------------------------ 사이드바
-st.sidebar.title("⚔️ S&P500 주식 RPG")
 mode = st.sidebar.radio("데이터", ["실제 시세 (yfinance)", "데모 (가짜 데이터)"])
 max_n = st.sidebar.slider("불러올 종목 수", 30, 500, 150, 10, disabled=mode.startswith("데모"))
 
@@ -190,9 +189,9 @@ if len(months) < 3:
 
 if mode.startswith("데모"):
     st.sidebar.warning("지금은 무작위로 만든 가짜 데이터입니다.")
-st.sidebar.caption("게임/학습용입니다. 투자 조언이 아니며, 노력치는 미래 수익을 보장하지 않습니다.")
+st.sidebar.caption("학습용입니다. 투자 조언이 아니며, 노력치는 미래 수익을 보장하지 않습니다.")
 
-tab1, tab2, tab3, tab4 = st.tabs(["🏆 월간 랭킹", "🔎 캐릭터 도감", "🎯 예측 게임", "📊 백테스트"])
+tab1, tab2, tab3, tab4 = st.tabs(["🏆 월간 랭킹", "🔎 캐릭터 도감", "🎯 예측", "📊 백테스트"])
 
 
 def char_name(t):
@@ -262,7 +261,7 @@ with tab2:
         width="stretch",
     )
 
-# ------------------------------------------------------------------ 탭3 예측 게임
+# ------------------------------------------------------------------ 탭3 예측
 with tab3:
     st.markdown(
         "과거의 어떤 달 **말일**로 돌아가서, 그 달의 결과만 보고 **다음 달에 시장 평균보다 오를 5명 / 못할 5명**을 고르세요.  \n"
