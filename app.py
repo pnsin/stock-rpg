@@ -431,11 +431,12 @@ with st.expander("👋 처음이세요? 이 앱은 이렇게 봐요", expanded=n
         "모두가 같이 큰 날도 있으니, 남들보다 잘 컸는지로 봐요.\n"
         "- 앱은 **지금 1년 흐름과 닮았던 다른 캐릭터들의 옛날 모습**을 찾아서, 그 친구들이 그다음에 잘 컸는지 봐요. "
         "닮은꼴이 대부분 잘 컸다면 이 캐릭터도 잘 클 가능성이 있다고 보고 **유망주**로 뽑아요.\n"
-        "- 📝 **성적표**에서 예전에 뽑은 유망주가 진짜로 잘 컸는지 확인할 수 있어요. 맞힌 비율이 50%면 동전 던지기와 같아요.\n\n"
-        "**보는 순서:** 🌱 유망주에서 명단 보기 → 📖 성장기에서 궁금한 캐릭터 자세히 보기 → 📝 성적표에서 예측이 맞았는지 확인"
+        "- 📝 **성적표**에서 예전에 뽑은 유망주가 진짜로 잘 컸는지 확인할 수 있어요. 맞힌 비율이 50%면 동전 던지기와 같아요.\n"
+        "- ⏳ **타임머신**에서는 과거의 어느 날 유망주들에게 돈을 맡겼다면 지금 얼마가 됐을지 계산해 볼 수 있어요.\n\n"
+        "**보는 순서:** 🌱 유망주에서 명단 보기 → 📖 성장기에서 궁금한 캐릭터 자세히 보기 → 📝 성적표에서 예측이 맞았는지 확인 → ⏳ 타임머신으로 돈으로 환산해 보기"
     )
 
-tab1, tab2, tab3 = st.tabs(["🌱 유망주", "📖 성장기", "📝 성적표"])
+tab1, tab2, tab3, tab4 = st.tabs(["🌱 유망주", "📖 성장기", "📝 성적표", "⏳ 타임머신"])
 
 
 def card(name: str, rank: int, tk: str):
@@ -662,6 +663,125 @@ with tab3:
             if len(done):
                 st.metric("진짜 예측 적중률", f"{done['결과'].str.startswith('✅').mean():.0%}", f"{len(done)}건 채점됨", delta_color="off")
             st.dataframe(out.iloc[::-1], hide_index=True, width="stretch")
+
+
+# ------------------------------------------------------------------ 탭4 타임머신
+@st.cache_data(show_spinner=False)
+def bar_returns(px: pd.DataFrame, freq: str) -> np.ndarray:
+    return px.resample(freq).last().pct_change().to_numpy()
+
+
+def grow(rr: np.ndarray, a: int, b: int, cols) -> float:
+    """a시점 끝에 똑같이 나눠 맡기고 b시점 끝까지 그대로 뒀을 때 몇 배가 되는지 (기록 없는 캐릭터는 빼고 평균)."""
+    if b <= a:
+        return 1.0
+    g = np.prod(1 + rr[a + 1 : b + 1][:, cols], axis=0)
+    return float(np.nanmean(g)) if np.isfinite(g).any() else 1.0
+
+
+def simulate(name: str, t0: int):
+    """t0부터 지금까지: 매번 새 명단으로 갈아타기 / 첫 명단 그대로 두기 / 50명 모두 고르게."""
+    e = ENG[name]
+    rr = bar_returns(prices, e["freq"])
+    h, last = e["h"], e["now_t"]
+    everyone = list(range(len(TICKERS)))
+    first = list(e["hist"][t0]["종합"].nlargest(TOPN).index)
+    swap, alln = [1.0], [1.0]
+    sv = av = 1.0
+    log = []
+    t = t0
+    while t < last:
+        nxt = min(t + h, last)
+        picks = list(e["hist"][t]["종합"].nlargest(TOPN).index)
+        for k in range(t + 1, nxt + 1):
+            swap.append(sv * grow(rr, t, k, picks))
+            alln.append(av * grow(rr, t, k, everyone))
+        g, ga = grow(rr, t, nxt, picks), grow(rr, t, nxt, everyone)
+        log.append({"갈아탄 날": when(name, t), "맡긴 캐릭터": ", ".join(INFO[TICKERS[j]]["name"] for j in picks),
+                    "그 기간 유망주": g - 1, "그 기간 50명": ga - 1})
+        sv, av = sv * g, av * ga
+        t = nxt
+    hold = [1.0] + [grow(rr, t0, k, first) for k in range(t0 + 1, last + 1)]
+    dates = [e["idx"][k] for k in range(t0, last + 1)]
+    dates[-1] = min(dates[-1], prices.index[-1])
+    df = pd.DataFrame({"swap": swap, "hold": hold, "all": alln}, index=pd.DatetimeIndex(dates))
+    return df, pd.DataFrame(log)
+
+
+@st.cache_data(show_spinner="시작한 날마다 결과를 계산하는 중...")
+def all_starts(name: str, day: str) -> pd.DataFrame:
+    e = ENG[name]
+    rows = []
+    for t0 in sorted(e["hist"]):
+        if t0 >= e["now_t"]:
+            continue
+        df, _ = simulate(name, t0)
+        rows.append({"시작": e["idx"][t0], "유망주": df["swap"].iloc[-1], "50명": df["all"].iloc[-1]})
+    return pd.DataFrame(rows).set_index("시작")
+
+
+def won(x: float) -> str:
+    return f"{x:,.0f}원"
+
+
+with tab4:
+    st.markdown(
+        "**과거의 어느 날로 돌아가서**, 그때 앱이 뽑았을 유망주 10명에게 돈을 똑같이 나눠 맡겼다면 "
+        "**지금은 얼마가 됐을까요?** 같은 돈을 50명 모두에게 고르게 나눠 맡긴 경우와 비교해요."
+    )
+    labels = {"다음 주": "매주 새 명단으로 갈아타기", "1개월 뒤": "매달 새 명단으로 갈아타기", "2개월 뒤": "두 달마다 새 명단으로 갈아타기"}
+    sp = st.radio("어떤 명단을 쓸까요?", list(PERIODS), index=1, horizontal=True, key="sim_period",
+                  format_func=lambda n: f"{n} 명단")
+    e = ENG[sp]
+    amount = st.number_input("맡길 돈 (원)", min_value=10_000, max_value=10_000_000_000, value=1_000_000, step=100_000)
+    starts = [t for t in sorted(e["hist"]) if t < e["now_t"]]
+    back = {"다음 주": 52, "1개월 뒤": 12, "2개월 뒤": 12}[sp]
+    default = max(0, len(starts) - back)
+
+    def ago(t):
+        n = e["now_t"] - t
+        return f"{when(sp, t)} (약 {n}{e['unit']} 전)" if e["freq"] == "ME" else f"{when(sp, t)} (약 {n}주 전)"
+
+    t0 = st.selectbox("언제로 돌아갈까요?", starts[::-1], index=len(starts) - 1 - default, format_func=ago)
+    df, log = simulate(sp, t0)
+    v = df * amount
+    sw, ho, al = v.iloc[-1]
+
+    st.markdown(f"#### ⏳ {when(sp, t0)}에 {won(amount)}을 맡겼다면, 지금은")
+    c1, c2 = st.columns(2)
+    c1.metric(f"🔄 {labels[sp]}", won(sw), f"{sw / amount - 1:+.1%}")
+    c2.metric("📌 그때 10명 그대로 두기", won(ho), f"{ho / amount - 1:+.1%}")
+    st.metric("👥 50명 모두에게 고르게 (비교 기준)", won(al), f"{al / amount - 1:+.1%}")
+
+    diff = sw - al
+    if diff >= 0:
+        st.success(f"유망주로 갈아탔다면 50명에게 고르게 맡긴 것보다 **{won(diff)} 더** 불어났어요.")
+    else:
+        st.error(f"이 시기에는 유망주로 갈아탄 것이 50명에게 고르게 맡긴 것보다 **{won(-diff)} 덜** 불어났어요.")
+
+    chart = v.rename(columns={"swap": f"🔄 {labels[sp]}", "hold": "📌 그대로 두기", "all": "👥 50명 고르게"})
+    st.line_chart(chart, height=260)
+    st.caption("선이 위에 있을수록 돈이 더 많이 불어난 거예요.")
+
+    with st.expander(f"🔄 갈아탄 기록 보기 ({len(log)}번)"):
+        st.dataframe(log.iloc[::-1].style.format({"그 기간 유망주": "{:+.1%}", "그 기간 50명": "{:+.1%}"}),
+                     hide_index=True, width="stretch")
+
+    st.markdown("#### 📅 시작한 날에 따라 얼마나 달라질까?")
+    summ = all_starts(sp, str(base_day.date()))
+    win_rate = (summ["유망주"] > summ["50명"]).mean()
+    st.markdown(
+        f"돌아갈 수 있는 **{len(summ)}개 시점** 각각에서 시작해 지금까지 갈아탔다면, "
+        f"**{win_rate:.0%}**의 시점에서 50명에게 고르게 맡긴 것보다 나았어요."
+    )
+    bars = ((summ["유망주"] - summ["50명"]) * 100).rename("50명보다 몇 % 더 불었나")
+    bars.index = bars.index.strftime("%y.%m.%d" if e["freq"] != "ME" else "%y.%m")
+    st.bar_chart(bars, height=200)
+    st.caption("막대 하나 = 그날 시작했을 때의 결과. 위로 가면 유망주가 나았고, 아래로 가면 50명 고르게가 나았던 시기예요.")
+    st.info(
+        "과거에 잘 맞았다고 앞으로도 그렇다는 보장은 없어요. 시기에 따라 좋을 때와 나쁠 때가 섞여 있으니, "
+        "위 막대에서 둘 다 보고 판단해 주세요. 수수료나 세금 같은 비용은 빼고 계산했어요."
+    )
 
 st.divider()
 st.caption("과거 기록으로 계산한 재미용 참고 자료예요. 미래를 보장하지 않아요.")
