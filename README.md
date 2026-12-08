@@ -28,3 +28,24 @@ GitHub에 올린 뒤 https://share.streamlit.io 에서 이 저장소의 `app.py`
 공개 저장소라 비밀번호는 코드에 넣지 않습니다. 아래처럼 Secrets에만 설정하세요. 설정이 없으면 앱은 잠긴 상태로 남습니다.
 - Streamlit Cloud: 앱 Settings → Secrets → `APP_PASSWORD = "원하는비밀번호"`
 - 로컬: `.streamlit/secrets.toml` 에 같은 줄 추가 (이 파일은 .gitignore 처리됨)
+
+## 구글 시트 기록 (선택)
+예측 탭에서 제출한 결과를 구글 시트의 `records` 탭에 한 줄씩 쌓고, 누적 평균 점수를 앱에 보여 줍니다. Secrets가 없으면 이 기능은 꺼져 있습니다.
+
+1. Google Cloud 콘솔에서 프로젝트를 만들고 **Google Sheets API**와 **Google Drive API**를 켭니다.
+2. IAM → 서비스 계정을 만들고, 키(JSON)를 내려받습니다.
+3. 기록할 구글 시트를 서비스 계정 이메일(`...@...iam.gserviceaccount.com`)에 **편집자**로 공유합니다.
+4. Streamlit Cloud → 앱 Settings → Secrets에 아래를 추가합니다 (JSON의 값을 그대로 옮김).
+
+```toml
+SHEET_URL = "https://docs.google.com/spreadsheets/d/..."
+
+[gcp_service_account]
+type = "service_account"
+project_id = "..."
+private_key_id = "..."
+private_key = "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+client_email = "...@....iam.gserviceaccount.com"
+client_id = "..."
+token_uri = "https://oauth2.googleapis.com/token"
+```
