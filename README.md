@@ -35,7 +35,16 @@ GitHub에 올린 뒤 https://share.streamlit.io 에서 이 저장소의 `app.py`
 1. Google Cloud 콘솔에서 프로젝트를 만들고 **Google Sheets API**와 **Google Drive API**를 켭니다.
 2. IAM → 서비스 계정을 만들고, 키(JSON)를 내려받습니다.
 3. 기록할 구글 시트를 서비스 계정 이메일(`...@...iam.gserviceaccount.com`)에 **편집자**로 공유합니다.
-4. Streamlit Cloud → 앱 Settings → Secrets에 아래를 추가합니다 (JSON의 값을 그대로 옮김).
+4. Streamlit Cloud → 앱 Settings → Secrets에 아래 두 줄 묶음을 추가하고, 따옴표 세 개 사이에 내려받은 JSON 파일 내용을 통째로 붙여넣습니다.
+
+```toml
+SHEET_URL = "https://docs.google.com/spreadsheets/d/..."
+gcp_service_account_json = '''
+{ ...JSON 파일 내용 전체... }
+'''
+```
+
+또는 JSON의 값을 TOML로 옮겨 적어도 됩니다.
 
 ```toml
 SHEET_URL = "https://docs.google.com/spreadsheets/d/..."

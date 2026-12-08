@@ -50,7 +50,12 @@ RECORD_COLS = ["기록시각", "데이터", "기준달", "결과달", "상승선
 def get_record_ws():
     try:
         url = st.secrets["SHEET_URL"]
-        creds = dict(st.secrets["gcp_service_account"])
+        if "gcp_service_account_json" in st.secrets:  # 키 JSON 파일 내용을 통째로 붙여넣은 경우
+            import json
+
+            creds = json.loads(st.secrets["gcp_service_account_json"])
+        else:
+            creds = dict(st.secrets["gcp_service_account"])
     except Exception:  # noqa: BLE001
         return None
     import gspread
