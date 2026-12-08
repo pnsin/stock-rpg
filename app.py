@@ -4,11 +4,50 @@
 """
 from io import StringIO
 
+import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="대시보드", page_icon="📊", layout="wide")
+st.set_page_config(
+    page_title="대시보드", page_icon="📊", layout="centered", initial_sidebar_state="collapsed"
+)
+
+# ------------------------------------------------------------------ 휴대폰용 스타일
+st.markdown(
+    """
+<style>
+header[data-testid="stHeader"], [data-testid="stToolbar"], footer, #MainMenu,
+[data-testid="stSidebarCollapsedControl"] {display: none !important;}
+.block-container {padding: 0.8rem 0.8rem 3rem !important; max-width: 560px;}
+h3 {font-size: 1.15rem !important; margin: 0.6rem 0 0.3rem !important;}
+/* 탭: 한 줄로 가로 스크롤, 손가락으로 누르기 쉬운 크기 */
+[data-baseweb="tab-list"] {gap: 0; overflow-x: auto; position: sticky; top: 0; z-index: 99;
+  background: var(--background-color, inherit);}
+[data-baseweb="tab"] {flex: 1 0 auto; min-height: 46px; padding: 0 0.7rem; justify-content: center;}
+[data-baseweb="tab"] p {font-size: 0.95rem;}
+/* 버튼과 입력칸 키우기 */
+.stButton button, .stFormSubmitButton button {width: 100%; min-height: 48px; font-size: 1rem; border-radius: 12px;}
+[data-baseweb="select"] > div {min-height: 46px;}
+/* 카드 */
+.m-stats {display: flex; gap: 6px; margin: 4px 0 10px;}
+.m-stat {flex: 1; border: 1px solid rgba(128,128,128,.25); border-radius: 12px; padding: 8px 6px; text-align: center;}
+.m-stat .v {font-size: 1.15rem; font-weight: 700; line-height: 1.3;}
+.m-stat .l {font-size: 0.72rem; opacity: .65;}
+.m-card {display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 6px 0;
+  border: 1px solid rgba(128,128,128,.22); border-radius: 12px;}
+.m-card .rk {width: 1.6rem; text-align: center; font-weight: 700; opacity: .6;}
+.m-card .mid {flex: 1; min-width: 0;}
+.m-card .mid b {font-size: 1rem;}
+.m-card small {display: block; font-size: 0.74rem; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.m-card .val {text-align: right; font-weight: 700; font-size: 1.02rem; white-space: nowrap;}
+.m-card .val small {font-weight: 400;}
+.m-note {padding: 10px 12px; margin: 6px 0; border-radius: 12px; background: rgba(128,128,128,.10); font-size: 0.92rem;}
+.up {color: #e5484d;} .down {color: #3e7bfa;}
+</style>
+""",
+    unsafe_allow_html=True,
+)
 
 
 # ------------------------------------------------------------------ 비밀번호
@@ -169,9 +208,38 @@ def level(score: float) -> str:
     return f"Lv.{int(score // 10) + 1}"
 
 
-# ------------------------------------------------------------------ 사이드바
-mode = st.sidebar.radio("데이터", ["실제 시세 (yfinance)", "데모 (가짜 데이터)"])
-max_n = st.sidebar.slider("불러올 종목 수", 30, 500, 150, 10, disabled=mode.startswith("데모"))
+# ------------------------------------------------------------------ 화면 조각 (휴대폰 카드)
+from html import escape
+
+
+def pct_cls(x: float) -> str:
+    return "up" if x > 0 else "down" if x < 0 else ""
+
+
+def stat_row(items) -> None:
+    """[(라벨, 값, css클래스)] 를 한 줄에 나란히 보여 준다. 좁은 화면에서도 세로로 쌓이지 않는다."""
+    cells = "".join(
+        f'<div class="m-stat"><div class="v {c}">{escape(str(v))}</div><div class="l">{escape(l)}</div></div>'
+        for l, v, c in items
+    )
+    st.markdown(f'<div class="m-stats">{cells}</div>', unsafe_allow_html=True)
+
+
+def card_list(rows) -> None:
+    """[(순위, 제목, 부제, 값, 값아래, css클래스)] 를 카드 목록으로 보여 준다."""
+    html = "".join(
+        f'<div class="m-card"><div class="rk">{escape(str(rk))}</div>'
+        f'<div class="mid"><b>{escape(t)}</b><small>{escape(sub)}</small></div>'
+        f'<div class="val {c}">{escape(v)}<small>{escape(vs)}</small></div></div>'
+        for rk, t, sub, v, vs, c in rows
+    )
+    st.markdown(html, unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ 설정 (사이드바 대신 접이식)
+with st.expander("⚙️ 설정", expanded=False):
+    mode = st.radio("데이터", ["실제 시세 (yfinance)", "데모 (가짜 데이터)"], horizontal=True)
+    max_n = st.slider("불러올 종목 수", 30, 500, 150, 10, disabled=mode.startswith("데모"))
 
 try:
     if mode.startswith("실제"):
@@ -188,10 +256,9 @@ if len(months) < 3:
     st.stop()
 
 if mode.startswith("데모"):
-    st.sidebar.warning("지금은 무작위로 만든 가짜 데이터입니다.")
-st.sidebar.caption("학습용입니다. 투자 조언이 아니며, 노력치는 미래 수익을 보장하지 않습니다.")
+    st.caption("⚠️ 지금은 무작위로 만든 가짜 데이터입니다.")
 
-tab1, tab2, tab3, tab4 = st.tabs(["🏆 월간 랭킹", "🔎 캐릭터 도감", "🎯 예측", "📊 백테스트"])
+tab1, tab2, tab3, tab4 = st.tabs(["🏆 랭킹", "🔎 도감", "🎯 예측", "📊 검증"])
 
 
 def char_name(t):
@@ -199,48 +266,61 @@ def char_name(t):
     return f"{t} · {uni.loc[t, 'name']} [{SECTOR_CLASS.get(sec, '모험가')}]"
 
 
+def short_name(t):
+    """선택칸 칩에 들어가는 짧은 이름."""
+    return f"{t} · {uni.loc[t, 'name']}"
+
+
+def cls_of(t):
+    return SECTOR_CLASS.get(uni.loc[t, "sector"], "모험가")
+
+
 # ------------------------------------------------------------------ 탭1 랭킹
 with tab1:
     sel = st.selectbox("결산할 달", months[::-1], format_func=str, key="rank_month")
     st_ = month_stats(prices, sel)
-    st_["클래스"] = [SECTOR_CLASS.get(uni.loc[t, "sector"], "모험가") for t in st_.index]
-    st_["레벨"] = st_["노력치"].map(level)
     avg = st_["수익률"].mean()
     up_n = int((st_["수익률"] > 0).sum())
-    st.markdown(
-        f"### {sel} 결산  \n"
-        f"전체 {len(st_)}명 중 **{up_n}명 상승 / {len(st_) - up_n}명 하락**, 평균 수익률 **{avg:+.1%}**"
-    )
-    show = ["클래스", "수익률", "상승일", "하락일", "연속상승", "노력치", "레벨"]
-    fmt = {"수익률": "{:+.1%}", "노력치": "{:.0f}", "연속상승": "{:.0f}"}
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("🔥 상승 랭킹 TOP 20")
-        top = st_.sort_values("수익률", ascending=False).head(20)
-        top.index = [f"{i}위 {t}" for i, t in enumerate(top.index, 1)]
-        st.dataframe(top[show].style.format(fmt), width="stretch")
-    with c2:
-        st.subheader("💀 하락 랭킹 TOP 20")
-        bot = st_.sort_values("수익률").head(20)
-        bot.index = [f"{i}위 {t}" for i, t in enumerate(bot.index, 1)]
-        st.dataframe(bot[show].style.format(fmt), width="stretch")
+    stat_row([
+        ("상승", f"{up_n}명", "up"),
+        ("하락", f"{len(st_) - up_n}명", "down"),
+        ("평균", f"{avg:+.1%}", pct_cls(avg)),
+    ])
 
-    st.subheader("📜 이번 달 이야기")
+    side = st.segmented_control(
+        "랭킹", ["🔥 상승", "💀 하락"], default="🔥 상승", key="rank_side", label_visibility="collapsed"
+    )
+    ranked = st_.sort_values("수익률", ascending=(side == "💀 하락")).head(20)
+
+    def rank_rows(df, start):
+        return [
+            (
+                i, tk, f"{uni.loc[tk, 'name']} · {cls_of(tk)}",
+                f"{r['수익률']:+.1%}", f"{level(r['노력치'])} · 노력 {r['노력치']:.0f}", pct_cls(r["수익률"]),
+            )
+            for i, (tk, r) in enumerate(df.iterrows(), start)
+        ]
+
+    card_list(rank_rows(ranked.head(10), 1))
+    with st.expander("11~20위 더 보기"):
+        card_list(rank_rows(ranked.iloc[10:], 11))
+
+    st.markdown("### 📜 이번 달 이야기")
     best = st_["수익률"].idxmax()
     worst = st_["수익률"].idxmin()
     hard = st_["노력치"].idxmax()
-    st.write(
-        f"- 이달의 MVP: **{char_name(best)}** — 한 달간 {st_.loc[best, '수익률']:+.1%}, "
-        f"{int(st_.loc[best, '상승일'])}일 상승\n"
-        f"- 이달의 추락: **{char_name(worst)}** — {st_.loc[worst, '수익률']:+.1%}, "
-        f"{int(st_.loc[worst, '하락일'])}일 하락\n"
-        f"- 노력왕: **{char_name(hard)}** — 노력치 {st_.loc[hard, '노력치']:.0f}점, "
-        f"최대 {int(st_.loc[hard, '연속상승'])}연속 상승"
-    )
+    card_list([
+        ("🥇", f"MVP · {best}", f"{uni.loc[best, 'name']} · {cls_of(best)}",
+         f"{st_.loc[best, '수익률']:+.1%}", f"{int(st_.loc[best, '상승일'])}일 상승", "up"),
+        ("📉", f"추락 · {worst}", f"{uni.loc[worst, 'name']} · {cls_of(worst)}",
+         f"{st_.loc[worst, '수익률']:+.1%}", f"{int(st_.loc[worst, '하락일'])}일 하락", "down"),
+        ("💪", f"노력왕 · {hard}", f"{uni.loc[hard, 'name']} · {cls_of(hard)}",
+         f"{st_.loc[hard, '노력치']:.0f}점", f"최대 {int(st_.loc[hard, '연속상승'])}연속 상승", ""),
+    ])
 
 # ------------------------------------------------------------------ 탭2 도감
 with tab2:
-    t = st.selectbox("캐릭터 선택", list(prices.columns), format_func=char_name)
+    t = st.selectbox("캐릭터 선택", list(prices.columns), format_func=short_name)
     rows = []
     for p in months[-12:]:
         s = month_stats(prices, p).loc[t]
@@ -248,43 +328,61 @@ with tab2:
     hist = pd.DataFrame(rows).set_index("달")
     cur = hist.iloc[-1]
     st.markdown(
-        f"## {char_name(t)}\n"
-        f"최근 달({hist.index[-1]}) **{cur['수익률']:+.1%}** · 노력치 **{cur['노력치']:.0f}** "
-        f"({level(cur['노력치'])}) · 상승 {int(cur['상승일'])}일 / 하락 {int(cur['하락일'])}일"
+        f'<div class="m-note"><b>{escape(t)}</b> · {escape(cls_of(t))}<br>'
+        f'<small>{escape(str(uni.loc[t, "name"]))} · 최근 달 {hist.index[-1]}</small></div>',
+        unsafe_allow_html=True,
     )
-    st.line_chart(prices[t].tail(130))
+    stat_row([
+        ("수익률", f"{cur['수익률']:+.1%}", pct_cls(cur["수익률"])),
+        ("노력치", f"{cur['노력치']:.0f}", ""),
+        ("레벨", level(cur["노력치"]), ""),
+        ("상승/하락", f"{int(cur['상승일'])}/{int(cur['하락일'])}", ""),
+    ])
+    line = prices[t].tail(130).rename("종가").rename_axis("날짜").reset_index()
+    st.altair_chart(
+        alt.Chart(line).mark_line(strokeWidth=2).encode(
+            x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%m/%d", labelAngle=0, tickCount=4)),
+            y=alt.Y("종가:Q", title=None, scale=alt.Scale(zero=False)),
+            tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), alt.Tooltip("종가:Q", format=",.2f")],
+        ).properties(height=220),
+        width="stretch",
+    )
     st.caption("최근 약 6개월 종가")
+    st.markdown("### 최근 12달")
+    hist_view = hist[["수익률", "노력치", "상승일", "하락일"]].iloc[::-1]
     st.dataframe(
-        hist[["수익률", "상승일", "하락일", "연속상승", "20일선위", "노력치"]].style.format(
-            {"수익률": "{:+.1%}", "노력치": "{:.0f}", "연속상승": "{:.0f}"}
-        ),
+        hist_view.style.format({"수익률": "{:+.1%}", "노력치": "{:.0f}", "상승일": "{:.0f}", "하락일": "{:.0f}"}),
         width="stretch",
     )
 
 # ------------------------------------------------------------------ 탭3 예측
 with tab3:
     st.markdown(
-        "과거의 어떤 달 **말일**로 돌아가서, 그 달의 결과만 보고 **다음 달에 시장 평균보다 오를 5명 / 못할 5명**을 고르세요.  \n"
-        "다음 달 결과가 공개되면 채점합니다. (기준: 전체 종목 수익률 중앙값보다 높으면 '상승', 낮으면 '하락')"
+        '<div class="m-note">어떤 달 <b>말일</b>로 돌아가서, <b>다음 달에 중앙값보다 오를 5명 / 못할 5명</b>을 고르세요. '
+        "제출하면 바로 채점해요.</div>",
+        unsafe_allow_html=True,
     )
     game_months = months[:-1]
-    gm = st.selectbox("플레이할 달 (이 달의 말일에 서 있다고 가정)", game_months[::-1], key="game_month")
+    gm = st.selectbox("기준 달 (이 달 말일에 서 있다고 가정)", game_months[::-1], key="game_month")
     now_stats = month_stats(prices, gm)
     nxt = months[months.index(gm) + 1]
 
-    with st.expander(f"{gm} 노력치 상위/하위 힌트 보기"):
-        h1, h2 = st.columns(2)
-        h1.write("노력치 TOP 10")
-        h1.dataframe(now_stats.sort_values("노력치", ascending=False).head(10)[["수익률", "노력치"]]
-                     .style.format({"수익률": "{:+.1%}", "노력치": "{:.0f}"}))
-        h2.write("노력치 BOTTOM 10")
-        h2.dataframe(now_stats.sort_values("노력치").head(10)[["수익률", "노력치"]]
-                     .style.format({"수익률": "{:+.1%}", "노력치": "{:.0f}"}))
+    with st.expander(f"💡 {gm} 노력치 힌트"):
+        hint_side = st.segmented_control(
+            "힌트", ["상위 10", "하위 10"], default="상위 10", key="hint_side", label_visibility="collapsed"
+        )
+        hint = now_stats.sort_values("노력치", ascending=(hint_side == "하위 10")).head(10)
+        card_list([
+            (i, tk, cls_of(tk), f"노력 {r['노력치']:.0f}", f"그 달 {r['수익률']:+.1%}", "")
+            for i, (tk, r) in enumerate(hint.iterrows(), 1)
+        ])
 
     with st.form("game"):
-        ups = st.multiselect("📈 상승 후보 5명", list(prices.columns), max_selections=5, format_func=char_name)
-        downs = st.multiselect("📉 하락 후보 5명", list(prices.columns), max_selections=5, format_func=char_name)
-        go = st.form_submit_button("제출하고 결과 보기")
+        ups = st.multiselect("📈 상승 후보 5명", list(prices.columns), max_selections=5, format_func=short_name,
+                             placeholder="눌러서 고르기")
+        downs = st.multiselect("📉 하락 후보 5명", list(prices.columns), max_selections=5, format_func=short_name,
+                               placeholder="눌러서 고르기")
+        go = st.form_submit_button("제출하고 결과 보기", type="primary", width="stretch")
 
     if go:
         if len(ups) != 5 or len(downs) != 5 or set(ups) & set(downs):
@@ -296,9 +394,9 @@ with tab3:
             for tk, side in [(x, "상승") for x in ups] + [(x, "하락") for x in downs]:
                 hit = (res[tk] > med) if side == "상승" else (res[tk] < med)
                 score += 10 if hit else 0
-                rows.append({"종목": tk, "예측": side, f"{nxt} 수익률": res[tk], "적중": "✅" if hit else "❌"})
+                rows.append(("✅" if hit else "❌", tk, f"{side} 예측", f"{res[tk]:+.1%}", str(nxt), pct_cls(res[tk])))
             st.success(f"{nxt} 결과 — 점수 **{score} / 100** (시장 중앙값 {med:+.1%})")
-            st.dataframe(pd.DataFrame(rows).style.format({f"{nxt} 수익률": "{:+.1%}"}), width="stretch")
+            card_list(rows)
             ai_up = now_stats["노력치"].nlargest(5).index
             ai_dn = now_stats["노력치"].nsmallest(5).index
             ai = int((res[ai_up] > med).sum() + (res[ai_dn] < med).sum()) * 10
@@ -309,7 +407,9 @@ with tab3:
 # ------------------------------------------------------------------ 탭4 백테스트
 with tab4:
     st.markdown(
-        "매달 말 **노력치 상위 20%**를 '상승', **하위 20%**를 '하락'으로 예측했다면 다음 달 결과가 어땠는지 과거 전체로 확인합니다."
+        '<div class="m-note">매달 말 <b>노력치 상위 20%</b>를 상승, <b>하위 20%</b>를 하락으로 '
+        "예측했다면 다음 달에 어땠는지 과거 전체로 확인해요.</div>",
+        unsafe_allow_html=True,
     )
     rows = []
     for p in months[:-1]:
@@ -331,14 +431,28 @@ with tab4:
         )
     bt = pd.DataFrame(rows).set_index("달")
     hit = (bt["상위 적중"].mean() + bt["하위 적중"].mean()) / 2
-    m1, m2, m3 = st.columns(3)
-    m1.metric("평균 적중률", f"{hit:.1%}", help="50%면 동전 던지기와 같음")
-    m2.metric("상위-하위 평균 차이", f"{bt['차이'].mean():+.2%}")
-    m3.metric("차이가 +였던 달", f"{(bt['차이'] > 0).mean():.0%}")
-    st.bar_chart(bt["차이"])
-    st.dataframe(
-        bt.style.format({c: "{:+.1%}" for c in ["상위20% 수익률", "하위20% 수익률", "차이"]}
-                        | {"상위 적중": "{:.0%}", "하위 적중": "{:.0%}"}),
+    stat_row([
+        ("평균 적중률", f"{hit:.1%}", ""),
+        ("상위-하위 차이", f"{bt['차이'].mean():+.2%}", pct_cls(bt["차이"].mean())),
+        ("+였던 달", f"{(bt['차이'] > 0).mean():.0%}", ""),
+    ])
+    bars = bt["차이"].rename_axis("달").reset_index()
+    st.altair_chart(
+        alt.Chart(bars).mark_bar().encode(
+            x=alt.X("달:N", title=None, axis=alt.Axis(labelAngle=-90, labelOverlap=True)),
+            y=alt.Y("차이:Q", title=None, axis=alt.Axis(format="%")),
+            color=alt.condition(alt.datum["차이"] > 0, alt.value("#e5484d"), alt.value("#3e7bfa")),
+            tooltip=["달", alt.Tooltip("차이:Q", format="+.1%")],
+        ).properties(height=220),
         width="stretch",
     )
-    st.caption("적중률이 50%에 가까울수록 이 공식은 예측력이 거의 없다는 뜻입니다. 공식을 고쳐서 직접 실험해 보세요 (app.py의 month_stats).")
+    st.caption("막대: 달마다 상위20% 평균 수익률 − 하위20% 평균 수익률. 적중률 50%면 동전 던지기와 같아요.")
+    with st.expander("달별 자세히 보기"):
+        st.dataframe(
+            bt[["차이", "상위 적중", "하위 적중"]].iloc[::-1].style.format(
+                {"차이": "{:+.1%}", "상위 적중": "{:.0%}", "하위 적중": "{:.0%}"}
+            ),
+            width="stretch",
+        )
+
+st.caption("학습용입니다. 투자 조언이 아니며, 노력치는 미래 수익을 보장하지 않습니다.")
