@@ -79,6 +79,60 @@ def check_password() -> bool:
 if not check_password():
     st.stop()
 
+# ------------------------------------------------------------------ 구글 시트 기록 (선택)
+# st.secrets 에 SHEET_URL 과 [gcp_service_account] 가 있을 때만 켜진다. 없으면 조용히 꺼진다.
+RECORD_TAB = "records"
+RECORD_COLS = ["기록시각", "데이터", "기준달", "결과달", "상승선택", "하락선택", "내점수", "공식점수", "시장중앙값"]
+
+
+@st.cache_resource(show_spinner=False)
+def get_record_ws():
+    try:
+        url = st.secrets["SHEET_URL"]
+        if "gcp_service_account_json" in st.secrets:  # 키 JSON 파일 내용을 통째로 붙여넣은 경우
+            import json
+
+            creds = json.loads(st.secrets["gcp_service_account_json"])
+        else:
+            creds = dict(st.secrets["gcp_service_account"])
+    except Exception:  # noqa: BLE001
+        return None
+    import gspread
+
+    sh = gspread.service_account_from_dict(creds).open_by_url(url)
+    try:
+        ws = sh.worksheet(RECORD_TAB)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(RECORD_TAB, rows=1000, cols=len(RECORD_COLS))
+    if ws.row_values(1) != RECORD_COLS:
+        ws.update([RECORD_COLS], "A1")
+    return ws
+
+
+def save_record(row: list) -> str | None:
+    """기록에 성공하면 None, 실패하면 이유를 돌려준다."""
+    try:
+        ws = get_record_ws()
+        if ws is None:
+            return "시트가 연결되지 않았어요 (Secrets 설정 필요)."
+        ws.append_row(row, value_input_option="USER_ENTERED")
+        load_records.clear()
+        return None
+    except Exception as e:  # noqa: BLE001
+        return f"시트 기록 실패: {e}"
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_records() -> pd.DataFrame:
+    try:
+        ws = get_record_ws()
+        if ws is None:
+            return pd.DataFrame(columns=RECORD_COLS)
+        return pd.DataFrame(ws.get_all_records())
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame(columns=RECORD_COLS)
+
+
 SECTOR_CLASS = {
     "Information Technology": "마법사 🧙",
     "Health Care": "성직자 ✝️",
@@ -403,6 +457,25 @@ with tab3:
             st.info(f"참고: 노력치 공식 자동 선택(TOP5 상승/BOTTOM5 하락)의 같은 달 점수는 **{ai} / 100** 이었어요.")
             title = "예언가 🔮" if score >= 70 else "견습 모험가 🗡️" if score >= 50 else "초보 모험가 🌱"
             st.write(f"칭호: **{title}**")
+            err = save_record([
+                pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d %H:%M"),
+                "실제" if mode.startswith("실제") else "데모",
+                str(gm), str(nxt), ", ".join(ups), ", ".join(downs), score, ai, round(float(med), 4),
+            ])
+            if err:
+                st.caption(err)
+            else:
+                st.caption("📝 결과를 구글 시트에 기록했어요.")
+
+    recs = load_records()
+    if len(recs):
+        st.divider()
+        st.subheader("📝 누적 기록")
+        r1, r2, r3 = st.columns(3)
+        r1.metric("기록 수", len(recs))
+        r2.metric("내 평균 점수", f"{pd.to_numeric(recs['내점수'], errors='coerce').mean():.0f}")
+        r3.metric("공식 평균 점수", f"{pd.to_numeric(recs['공식점수'], errors='coerce').mean():.0f}")
+        st.dataframe(recs.iloc[::-1], width="stretch", hide_index=True)
 
 # ------------------------------------------------------------------ 탭4 백테스트
 with tab4:
