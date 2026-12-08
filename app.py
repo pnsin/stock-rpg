@@ -10,6 +10,36 @@ import streamlit as st
 
 st.set_page_config(page_title="S&P500 주식 RPG", page_icon="⚔️", layout="wide")
 
+
+# ------------------------------------------------------------------ 비밀번호
+def check_password() -> bool:
+    """공개 저장소이므로 비밀번호는 코드에 쓰지 않고 st.secrets["APP_PASSWORD"]에서 읽는다."""
+    import hmac
+
+    try:
+        expected = st.secrets["APP_PASSWORD"]
+    except Exception:  # noqa: BLE001
+        st.error(
+            "APP_PASSWORD가 설정되지 않아 앱을 잠가 두었어요.\n\n"
+            "Streamlit Cloud: 앱 Settings → Secrets 에 `APP_PASSWORD = \"원하는비밀번호\"` 추가\n\n"
+            "내 컴퓨터: `.streamlit/secrets.toml` 파일에 같은 줄 추가"
+        )
+        return False
+    if st.session_state.get("authed"):
+        return True
+    pw = st.text_input("🔒 비밀번호", type="password")
+    if pw:
+        if hmac.compare_digest(pw, str(expected)):
+            st.session_state["authed"] = True
+            st.rerun()
+        else:
+            st.error("비밀번호가 틀렸어요.")
+    return False
+
+
+if not check_password():
+    st.stop()
+
 SECTOR_CLASS = {
     "Information Technology": "마법사 🧙",
     "Health Care": "성직자 ✝️",
