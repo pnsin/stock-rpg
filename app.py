@@ -126,46 +126,47 @@ if not check_password():
     st.stop()
 
 # ------------------------------------------------------------------ 대상 종목
-US = [
-    ("AAPL", "애플", "아이폰·맥"), ("MSFT", "마이크로소프트", "윈도우·클라우드"), ("NVDA", "엔비디아", "AI용 칩"),
-    ("AMZN", "아마존", "온라인 쇼핑·클라우드"), ("GOOGL", "알파벳(구글)", "검색·유튜브"),
-    ("META", "메타", "페이스북·인스타그램"), ("AVGO", "브로드컴", "통신·네트워크 칩"), ("TSLA", "테슬라", "전기차"),
-    ("BRK-B", "버크셔 해서웨이", "워런 버핏의 지주회사"), ("JPM", "JP모건", "미국 최대 은행"),
-    ("LLY", "일라이 릴리", "비만·당뇨 치료제"), ("V", "비자", "카드 결제망"), ("WMT", "월마트", "대형 할인마트"),
-    ("XOM", "엑슨모빌", "석유·가스"), ("UNH", "유나이티드헬스", "건강보험"), ("MA", "마스터카드", "카드 결제망"),
-    ("ORCL", "오라클", "데이터베이스·클라우드"), ("COST", "코스트코", "창고형 마트"), ("HD", "홈디포", "집수리 용품점"),
-    ("PG", "P&G", "생활용품"), ("JNJ", "존슨앤드존슨", "의약품·의료기기"), ("NFLX", "넷플릭스", "영상 스트리밍"),
-    ("BAC", "뱅크오브아메리카", "대형 은행"), ("ABBV", "애브비", "면역질환 치료제"),
-    ("CRM", "세일즈포스", "기업용 소프트웨어"), ("KO", "코카콜라", "음료"), ("CVX", "셰브론", "석유·가스"),
-    ("MRK", "머크", "의약품·백신"), ("AMD", "AMD", "컴퓨터·서버용 칩"), ("PEP", "펩시코", "음료·과자"),
-    ("CSCO", "시스코", "네트워크 장비"), ("TMO", "써모피셔", "연구 장비"), ("ADBE", "어도비", "포토샵·PDF"),
-    ("WFC", "웰스파고", "대형 은행"), ("MCD", "맥도날드", "햄버거"), ("ACN", "액센츄어", "IT 컨설팅"),
-    ("LIN", "린데", "산업용 가스"), ("IBM", "IBM", "기업용 IT"), ("ABT", "애보트", "진단 기기"),
-    ("GE", "GE 에어로스페이스", "항공기 엔진"), ("DIS", "디즈니", "영화·테마파크"), ("QCOM", "퀄컴", "스마트폰 칩"),
-    ("CAT", "캐터필러", "건설 장비"), ("TXN", "텍사스 인스트루먼트", "전자기기용 칩"),
-    ("INTU", "인튜이트", "회계 소프트웨어"), ("AMGN", "암젠", "바이오 의약품"), ("PM", "필립모리스", "담배"),
-    ("GS", "골드만삭스", "투자은행"), ("ISRG", "인튜이티브 서지컬", "수술 로봇"), ("NEE", "넥스트에라 에너지", "전기"),
+# (티커, 이름, 한 줄 소개, 섹터, 대략 시가총액·운용자산 $B — 실시간 값을 못 받을 때만 씀)
+STOCKS = [
+    ("AAPL", "애플", "아이폰·맥", "기술", 3900), ("MSFT", "마이크로소프트", "윈도우·클라우드", "기술", 3700),
+    ("NVDA", "엔비디아", "AI용 칩", "기술", 4500), ("AVGO", "브로드컴", "통신·AI 칩", "기술", 1600),
+    ("ORCL", "오라클", "데이터베이스·클라우드", "기술", 600), ("AMD", "AMD", "컴퓨터·서버용 칩", "기술", 350),
+    ("CRM", "세일즈포스", "기업용 소프트웨어", "기술", 250), ("CSCO", "시스코", "네트워크 장비", "기술", 270),
+    ("PLTR", "팔란티어", "데이터 분석 소프트웨어", "기술", 400), ("IBM", "IBM", "기업용 IT", "기술", 260),
+    ("GOOGL", "알파벳(구글)", "검색·유튜브", "커뮤니케이션", 3500), ("META", "메타", "페이스북·인스타그램", "커뮤니케이션", 1700),
+    ("NFLX", "넷플릭스", "영상 스트리밍", "커뮤니케이션", 450), ("DIS", "디즈니", "영화·테마파크", "커뮤니케이션", 200),
+    ("AMZN", "아마존", "온라인 쇼핑·클라우드", "소비", 2400), ("TSLA", "테슬라", "전기차", "소비", 1400),
+    ("WMT", "월마트", "대형 할인마트", "소비", 850), ("COST", "코스트코", "창고형 마트", "소비", 400),
+    ("HD", "홈디포", "집수리 용품점", "소비", 380), ("MCD", "맥도날드", "햄버거", "소비", 220),
+    ("KO", "코카콜라", "음료", "소비", 300), ("PEP", "펩시코", "음료·과자", "소비", 200),
+    ("PG", "P&G", "생활용품", "소비", 350), ("PM", "필립모리스", "담배", "소비", 240),
+    ("BRK-B", "버크셔 해서웨이", "워런 버핏의 지주회사", "금융", 1050), ("JPM", "JP모건", "미국 최대 은행", "금융", 850),
+    ("V", "비자", "카드 결제망", "금융", 680), ("MA", "마스터카드", "카드 결제망", "금융", 520),
+    ("BAC", "뱅크오브아메리카", "대형 은행", "금융", 380), ("WFC", "웰스파고", "대형 은행", "금융", 270),
+    ("GS", "골드만삭스", "투자은행", "금융", 260),
+    ("LLY", "일라이 릴리", "비만·당뇨 치료제", "헬스케어", 950), ("UNH", "유나이티드헬스", "건강보험", "헬스케어", 300),
+    ("JNJ", "존슨앤드존슨", "의약품·의료기기", "헬스케어", 480), ("ABBV", "애브비", "면역질환 치료제", "헬스케어", 400),
+    ("MRK", "머크", "의약품·백신", "헬스케어", 250),
+    ("XOM", "엑슨모빌", "석유·가스", "에너지·산업", 480), ("CVX", "셰브론", "석유·가스", "에너지·산업", 300),
+    ("GE", "GE 에어로스페이스", "항공기 엔진", "에너지·산업", 320), ("CAT", "캐터필러", "건설 장비", "에너지·산업", 250),
 ]
-KR = [
-    ("005930.KS", "삼성전자", "메모리·스마트폰"), ("000660.KS", "SK하이닉스", "메모리 반도체"),
-    ("373220.KS", "LG에너지솔루션", "배터리"), ("207940.KS", "삼성바이오로직스", "바이오 위탁생산"),
-    ("005380.KS", "현대차", "자동차"), ("000270.KS", "기아", "자동차"), ("068270.KS", "셀트리온", "바이오 의약품"),
-    ("035420.KS", "NAVER", "검색·쇼핑"), ("105560.KS", "KB금융", "은행"), ("055550.KS", "신한지주", "은행"),
-    ("005490.KS", "POSCO홀딩스", "철강·소재"), ("012330.KS", "현대모비스", "자동차 부품"),
-    ("035720.KS", "카카오", "메신저·플랫폼"), ("051910.KS", "LG화학", "화학·소재"), ("006400.KS", "삼성SDI", "배터리"),
-    ("028260.KS", "삼성물산", "건설·상사"), ("012450.KS", "한화에어로스페이스", "방산·항공 엔진"),
-    ("329180.KS", "HD현대중공업", "조선"), ("034020.KS", "두산에너빌리티", "발전 설비"),
-    ("032830.KS", "삼성생명", "보험"),
+ETFS = [
+    ("SPY", "S&P500", "미국 대형주 500개", "ETF", 680), ("QQQ", "나스닥100", "기술주 중심 100개", "ETF", 400),
+    ("DIA", "다우30", "미국 대표 30개", "ETF", 40), ("IWM", "러셀2000", "미국 중소형주", "ETF", 70),
+    ("SOXX", "반도체", "반도체 기업 묶음", "ETF", 15), ("SCHD", "배당", "배당 성장주 묶음", "ETF", 70),
+    ("XLF", "금융 섹터", "은행·카드·보험", "ETF", 50), ("XLE", "에너지 섹터", "석유·가스", "ETF", 30),
+    ("TLT", "미국 장기채", "20년 이상 국채", "ETF", 50), ("GLD", "금", "금 현물", "ETF", 110),
 ]
-INFO = {t: {"name": n, "intro": i, "kr": t.endswith(".KS")} for t, n, i in US + KR}
-INDEX = {"us": "^GSPC", "kr": "^KS11"}
-INDEX_NAME = {"us": "S&P500", "kr": "코스피"}
-ALL = [t for t, _, _ in US + KR]
+INFO = {t: {"name": n, "intro": i, "sector": sc, "cap": c, "etf": sc == "ETF"} for t, n, i, sc, c in STOCKS + ETFS}
+INDEX = {"us": "^GSPC"}
+INDEX_NAME = {"us": "S&P500"}
+ALL = [x[0] for x in STOCKS + ETFS]
+SECTORS = ["기술", "커뮤니케이션", "소비", "금융", "헬스케어", "에너지·산업", "ETF"]
 PERIODS = {"1주": {"days": 5, "offset": pd.DateOffset(weeks=1)}, "1개월": {"days": 21, "offset": pd.DateOffset(months=1)}}
 
 
 def mkt(t: str) -> str:
-    return "kr" if INFO[t]["kr"] else "us"
+    return "us"
 
 
 # ------------------------------------------------------------------ 데이터
@@ -477,6 +478,75 @@ def why(r: pd.Series, g: dict) -> list:
     return lines
 
 
+# ------------------------------------------------------------------ 시장 지도 (히트맵)
+MAP_SPAN = {"오늘": 1, "1주": 5, "1개월": 21}
+
+
+def label_of(t: str) -> str:
+    return f"{INFO[t]['name']} ({t}) · {INFO[t]['intro']}"
+
+
+@st.cache_data(ttl=60 * 60 * 24, show_spinner="시가총액 불러오는 중...")
+def load_caps() -> dict:
+    """시가총액(ETF는 운용자산) $B. 못 받으면 미리 적어 둔 대략값."""
+    out = {t: float(INFO[t]["cap"]) for t in ALL}
+    try:
+        import yfinance as yf
+        from concurrent.futures import ThreadPoolExecutor, wait
+
+        def cap(t):
+            c = yf.Ticker(t).fast_info.get("marketCap")
+            return t, c
+
+        pool = ThreadPoolExecutor(max_workers=10)
+        futs = [pool.submit(cap, t) for t in ALL if not INFO[t]["etf"]]
+        done, _ = wait(futs, timeout=15)
+        pool.shutdown(wait=False, cancel_futures=True)
+        for f in done:
+            try:
+                t, c = f.result()
+                if c and c > 0:
+                    out[t] = c / 1e9
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def heatmap(span: str):
+    import plotly.graph_objects as go
+
+    n = MAP_SPAN[span]
+    caps = load_caps()
+    rows = []
+    for t in AVAIL:
+        s = series(t)
+        if len(s) <= n:
+            continue
+        rows.append((t, INFO[t]["sector"], caps[t], float(s.iloc[-1] / s.iloc[-1 - n] - 1) * 100))
+    lim = {"오늘": 3, "1주": 6, "1개월": 12}[span]
+    ids = [f"sec:{x}" for x in SECTORS if any(r[1] == x for r in rows)] + [r[0] for r in rows]
+    labels = [i[4:] for i in ids[: len(ids) - len(rows)]] + [INFO[r[0]]["name"] for r in rows]
+    parents = [""] * (len(ids) - len(rows)) + [f"sec:{r[1]}" for r in rows]
+    values = [sum(r[2] for r in rows if r[1] == i[4:]) for i in ids[: len(ids) - len(rows)]] + [r[2] for r in rows]
+    colors = [0.0] * (len(ids) - len(rows)) + [max(-lim, min(lim, r[3])) for r in rows]
+    text = [""] * (len(ids) - len(rows)) + [f"{r[3]:+.1f}%" for r in rows]
+    fig = go.Figure(go.Treemap(
+        ids=ids, labels=labels, parents=parents, values=values, branchvalues="total",
+        text=text, texttemplate="<b>%{label}</b><br>%{text}", textposition="middle center",
+        hovertemplate="<b>%{label}</b> %{text}<extra></extra>",
+        marker=dict(colors=colors, cmin=-lim, cmax=lim, cmid=0, line=dict(width=1.5, color="#1f1f1f"),
+                    colorscale=[[0, "#C0392B"], [0.42, "#7A2E26"], [0.5, "#3B3B3B"], [0.58, "#2E6B3C"], [1, "#2FA84F"]]),
+        textfont=dict(color="#FFFFFF", size=13), tiling=dict(pad=1), pathbar=dict(visible=False),
+        root=dict(color="#1f1f1f"), maxdepth=2, sort=True,
+        outsidetextfont=dict(color="#E8E8E8", size=11),
+    ))
+    fig.update_traces(insidetextfont=dict(color="#FFFFFF"))
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), height=560, paper_bgcolor="#1f1f1f", uniformtext=dict(minsize=9, mode="hide"))
+    return fig
+
+
 # ------------------------------------------------------------------ 화면
 if demo:
     st.warning("실제 기록을 불러오지 못해서 무작위 연습용 데이터를 보여 주고 있어요.")
@@ -484,10 +554,26 @@ if demo:
 tab1, tab2, tab3 = st.tabs([":material/edit_note: 예측하기", ":material/fact_check: 결과 확인", ":material/insights: 내 성적"])
 
 with tab1:
-    page_header("예측하기", "오늘", "edit_note")
-    names = {f"{INFO[t]['name']} · {INFO[t]['intro']}": t for t in AVAIL}
-    default = next((k for k, v in names.items() if v == "000660.KS"), list(names)[0])
-    pick = st.selectbox("종목", list(names), index=list(names).index(default), label_visibility="collapsed")
+    page_header("예측하기", "시장 지도", "grid_view")
+    span = st.segmented_control("지도 기간", list(MAP_SPAN), default="오늘", label_visibility="collapsed",
+                                width="stretch", key="span") or "오늘"
+    mk = f"map_{span}_{st.session_state.get('map_n', 0)}"
+    ev = st.plotly_chart(heatmap(span), key=mk, on_select="rerun", selection_mode="points",
+                         config={"displayModeBar": False, "scrollZoom": False}, width="stretch")
+    pts = ev.get("selection", {}).get("points", []) if ev else []
+    if pts:  # 누른 칸으로 종목을 바꾸고, 확대된 지도는 처음 모습으로 되돌린다
+        hit = next((x.get("id") for x in pts if x.get("id") in INFO), None)
+        if hit:
+            st.session_state["pick"] = label_of(hit)
+        st.session_state["map_n"] = st.session_state.get("map_n", 0) + 1
+        st.rerun()
+    st.markdown("<div class='note' style='margin:-6px 0 12px'>칸 크기 = 시가총액(ETF는 운용자산), 색 = 등락률. 칸을 누르면 아래에서 예측할 수 있어요.</div>",
+                unsafe_allow_html=True)
+
+    names = {label_of(t): t for t in AVAIL}
+    if st.session_state.get("pick") not in names:
+        st.session_state["pick"] = label_of("NVDA" if "NVDA" in AVAIL else AVAIL[0])
+    pick = st.selectbox("종목", list(names), key="pick", label_visibility="collapsed")
     t = names[pick]
     period = st.segmented_control("기간", list(PERIODS), default="1개월", label_visibility="collapsed", width="stretch") or "1개월"
     p = predict(t, period)
