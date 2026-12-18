@@ -186,15 +186,58 @@ def mkt(t: str) -> str:
 
 
 # ------------------------------------------------------------------ 데이터
-@st.cache_data(ttl=60 * 60 * 6, show_spinner="기록 불러오는 중... (처음엔 30초쯤 걸려요)")
+# 공정한 종목 목록: 그 달에 실제로 S&P500에 들어 있던 종목(나중에 빠지거나 사라진 종목 포함).
+# 출처: github.com/fja05680/sp500 (MIT). 저장소에 사본(data/)을 두고, 최신판을 받을 수 있으면 그것을 쓴다.
+MEMBERS_URL = "https://raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components%20%26%20Changes%20(Updated).csv"
+DATA_START = "2015-06-01"
+
+
+@st.cache_data(ttl=60 * 60 * 24, show_spinner=False)
+def load_members() -> pd.DataFrame:
+    base = pd.read_csv("data/sp500_members.csv", parse_dates=["date"])
+    try:
+        new = pd.read_csv(MEMBERS_URL, parse_dates=["date"])
+        new = new[new["date"] >= "2015-01-01"]
+        if len(new) >= len(base):
+            base = new
+    except Exception:  # noqa: BLE001
+        pass
+    return base.sort_values("date").set_index("date")
+
+
+MEMBERS = load_members()
+SP_NAMES = pd.read_csv("data/sp500_names.csv").set_index("t")
+
+
+def yt(t: str) -> str:
+    return t.replace(".", "-")
+
+
+def members(d: pd.Timestamp) -> list:
+    row = MEMBERS[MEMBERS.index <= d]
+    return [yt(t) for t in (row.iloc[-1] if len(row) else MEMBERS.iloc[0])["tickers"].split(",")]
+
+
+UNIVERSE = sorted({yt(t) for x in MEMBERS["tickers"] for t in x.split(",")})
+
+
+def nm(t: str) -> str:
+    if t in INFO:
+        return INFO[t]["name"]
+    k = t.replace("-", ".")
+    return str(SP_NAMES.loc[k, "name"]) if k in SP_NAMES.index else t
+
+
+@st.cache_data(ttl=60 * 60 * 6, show_spinner="주가 불러오는 중... (처음엔 1~2분 걸려요)")
 def load_real() -> pd.DataFrame:
     import yfinance as yf
 
-    px = yf.download(ALL + list(INDEX.values()), period="10y", auto_adjust=True, progress=False, threads=True)["Close"]
+    want = sorted(set(ALL) | set(UNIVERSE)) + list(INDEX.values())
+    px = yf.download(want, start=DATA_START, auto_adjust=True, progress=False, threads=True)["Close"]
     px = px.dropna(axis=1, how="all").dropna(how="all")
-    if px.shape[1] < 40 or len(px) < 500:
+    if px.shape[1] < 300 or len(px) < 500:
         raise RuntimeError("받아온 기록이 너무 적어요.")
-    return px
+    return px.astype("float32")
 
 
 @st.cache_data
@@ -217,110 +260,81 @@ def load_prices():
 
 
 prices, demo = load_prices()
-AVAIL = [t for t in ALL if t in prices.columns]
+AVAIL = [t for t in ALL if t in prices.columns]  # 지도에 보이는 50종목
 
 
 def series(t: str) -> pd.Series:
     return prices[t].dropna()
 
 
-# ------------------------------------------------------------------ AI 매매 규칙
-# 매달 첫 거래일 종가 기준으로 50종목의 '1년 뒤 S&P500보다 더 오를 가능성'을 계산해 상위 N종목을 각 10만 원씩 산다.
-# 판단에는 그날까지의 기록만 쓰고, 예측 방법(로지스틱 회귀)도 그날 이전에 1년 결과가 이미 나온 기록으로만 맞춘다.
+def pool(px: pd.DataFrame, d: pd.Timestamp) -> list:
+    """그날 고를 수 있는 종목: 그날 S&P500 구성종목 중 주가가 있는 것(연습 데이터면 50종목)."""
+    if demo:
+        return [t for t in ALL if t in px.columns and not INFO[t]["etf"]]
+    return [t for t in members(d) if t in px.columns and pd.notna(px.at[d, t])]
+
+
+# ------------------------------------------------------------------ AI 매매 규칙 (규칙판)
+# 1판(2026-12-18 고정): 매달 첫 거래일, 그날 S&P500 구성종목 중 '1년 흐름'(최근 1개월을 뺀 12개월 수익률)이 가장 강한 10종목을 10만 원씩 산다.
+# 고른 과정: 그때의 S&P500 종목으로 후보 5가지를 2016~2022년 기록으로만 비교해 고르고, 2023-12 이후 기록으로 한 번만 시험해 통과했다.
+# (예전 0판 = 오늘 기준 대형주 50개 + 예측 모델은, 공정한 종목 목록에서는 지수보다 못해서 버렸다.)
+# 규칙이나 종목 목록 방식을 바꾸면 RULE_VERSION을 올리고 README '규칙 변경 이력'에 남긴다. 진짜 기록은 판별로 따로 센다.
+RULE_VERSION = "1판"
+ALLN = "S&P500 종목 고르게"
+RULE_FROZEN = "2026-12-18"
+LIVE_START = pd.Timestamp("2027-01-01")
 TOPN = 10
 AMOUNT = 100_000
 FEE = 0.0025  # 사고팔 때 수수료·환전 비용 합계
 HOLD = {"3개월": 63, "6개월": 126, "1년": 252}  # 거래일 수
 YEARS_BACK = 5
-FEATS = ["mom", "r3m", "ma200", "dd", "vol", "sec", "mma200"]
+FEATS = ["mom", "r3m", "ma200", "dd", "vol", "mma200"]
 FEAT_NAME = {
-    "mom": "1년 모멘텀", "r3m": "3개월 수익률", "ma200": "200일선 위 추세", "dd": "52주 고점 대비",
-    "vol": "변동성", "sec": "업종 흐름", "mma200": "S&P500 추세",
+    "mom": "1년 흐름", "r3m": "3개월 수익률", "ma200": "200일선 위 추세", "dd": "52주 고점 대비",
+    "vol": "변동성", "mma200": "S&P500 추세",
 }
 
 
-def feats_frame(s: pd.Series, m: pd.Series) -> pd.DataFrame:
-    m = m.reindex(s.index).ffill()
-    f = pd.DataFrame(index=s.index)
-    f["mom"] = s.shift(21) / s.shift(252) - 1  # 최근 1개월은 빼고 본 1년 흐름
-    f["r3m"] = s.pct_change(63)
-    f["ma200"] = s / s.rolling(200).mean() - 1
-    f["dd"] = s / s.rolling(252).max() - 1
-    f["vol"] = s.pct_change().rolling(252).std() * np.sqrt(252)
-    f["mma200"] = m / m.rolling(200).mean() - 1
-    return f
-
-
-@st.cache_data(show_spinner="AI 판단 기록을 계산하는 중... (하루에 한 번만 오래 걸려요)")
-def build_panel(px: pd.DataFrame):
-    """매달 첫 거래일마다 종목별 지표와 1년 뒤 S&P500 대비 초과수익(정답)을 모은다."""
-    idx = px[INDEX["us"]].dropna()
-    days = idx.index
-    firsts = pd.Series(days, index=days).groupby([days.year, days.month]).first().tolist()
-    pos = {d: i for i, d in enumerate(days)}
-    rows = []
-    ser = {t: px[t].reindex(days).ffill() for t in AVAIL}
-    feats = {t: feats_frame(ser[t], idx) for t in AVAIL}
-    for d in firsts:
-        i = pos[d]
-        j = i + HOLD["1년"]
-        for t in AVAIL:
-            f = feats[t].loc[d]
-            s = ser[t]
-            fut = (s.iloc[j] / s.iloc[i] - 1) - (idx.iloc[j] / idx.iloc[i] - 1) if j < len(days) and s.iloc[i] > 0 else np.nan
-            rows.append({"date": d, "t": t, **{k: f[k] for k in FEATS if k != "sec"}, "y": fut})
-    P = pd.DataFrame(rows)
-    P["sector"] = P["t"].map(lambda t: INFO[t]["sector"])
-    P["sec"] = P.groupby(["date", "sector"])["mom"].transform("mean")
-    P.loc[P["sector"] == "ETF", "sec"] = P.loc[P["sector"] == "ETF", "mom"]
-    return P, firsts
-
-
-def fit(train: pd.DataFrame):
-    d = train.dropna(subset=FEATS + ["y"])
-    X, y = d[FEATS].to_numpy(float), (d["y"] > 0).to_numpy(float)
-    mu, sd = X.mean(0), X.std(0) + 1e-9
-    Z = np.column_stack([np.ones(len(X)), (X - mu) / sd])
-    w = np.zeros(Z.shape[1])
-    lam = 5.0  # 과하게 맞추지 않도록 눌러 준다
-    reg = np.diag(np.r_[0, np.ones(len(w) - 1)])
-    for _ in range(25):
-        p = 1 / (1 + np.exp(-Z @ w))
-        w -= np.linalg.solve((Z * (p * (1 - p))[:, None]).T @ Z + lam * reg, Z.T @ (p - y) + lam * reg @ w)
-    return w, mu, sd
+def firsts_of(px: pd.DataFrame) -> list:
+    days = px[INDEX["us"]].dropna().index
+    return pd.Series(days, index=days).groupby([days.year, days.month]).first().tolist()
 
 
 @st.cache_data(show_spinner=False)
 def decide(px: pd.DataFrame, day: str) -> pd.DataFrame:
-    """day(매달 첫 거래일)에 AI가 살 종목 TOPN개와 근거."""
-    P, firsts = build_panel(px)
-    d = pd.Timestamp(day)
+    """day(매달 첫 거래일)에 AI가 살 종목 TOPN개와 근거. 그날까지의 주가만 쓴다."""
     days = px[INDEX["us"]].dropna().index
-    known = days[max(days.get_loc(d) - HOLD["1년"], 0)]  # 이날까지 산 것은 1년 결과가 이미 나와 있다
-    train = P[P["date"] <= known]
-    now = P[P["date"] == d].dropna(subset=FEATS).copy()
-    if len(train.dropna(subset=["y"])) < 300 or now.empty:
+    d = pd.Timestamp(day)
+    i = days.get_loc(d)
+    if i < 252:
         return pd.DataFrame()
-    w, mu, sd = fit(train)
-    Z = (now[FEATS].to_numpy(float) - mu) / sd
-    contrib = Z * w[1:]
-    now["prob"] = 1 / (1 + np.exp(-(w[0] + contrib.sum(1))))
-    now["dirs"] = [json.dumps({k: int(np.sign(c)) if abs(c) >= 0.05 else 0 for k, c in zip(FEATS, row)}) for row in contrib]
-    now = now.sort_values("prob", ascending=False).head(TOPN)
-    now["rank"] = range(1, len(now) + 1)
-    return now
+    hist = px.reindex(days).iloc[: i + 1].ffill(limit=5)  # 그날까지만 잘라서 쓴다
+    ts = pool(px, d)
+    a, b = hist.iloc[i - 21][ts], hist.iloc[i - 252][ts]
+    mom = (a / b - 1).dropna()
+    if len(mom) < TOPN:
+        return pd.DataFrame()
+    top = mom.nlargest(TOPN)
+    m = hist[INDEX["us"]]
+    rows = []
+    for k, (t, v) in enumerate(top.items(), 1):
+        sr = hist[t]
+        rows.append({"t": t, "rank": k, "score": float(v), "mom": float(v), "r3m": float(sr.iloc[i] / sr.iloc[i - 63] - 1),
+                     "ma200": float(sr.iloc[i] / sr.iloc[i - 199: i + 1].mean() - 1), "dd": float(sr.iloc[i] / sr.iloc[i - 251: i + 1].max() - 1),
+                     "vol": float(sr.iloc[i - 251: i + 1].pct_change().std() * np.sqrt(252)),
+                     "mma200": float(m.iloc[i] / m.iloc[i - 199: i + 1].mean() - 1), "dirs": json.dumps({"mom": 1}), "n_pool": len(mom)})
+    return pd.DataFrame(rows)
 
 
 def months_to_fill(px: pd.DataFrame) -> list:
-    _, firsts = build_panel(px)
     start = px.index[-1] - pd.DateOffset(years=YEARS_BACK)
-    return [d for d in firsts if d >= start]
+    return [d for d in firsts_of(px) if d >= start]
 
 
 # ------------------------------------------------------------------ 장부 저장 (구글 시트 ledger 탭, 없으면 이 기기 파일)
-TAB = "ledger"
-COLS = ["매수일", "종목코드", "종목", "순위", "확률", "매수가", "금액", "근거", "지표", "기록방식", "기록시각"]
-LOCAL = "ledger_local.csv"
+TAB = "ledger_v1"  # 규칙 1판부터 새 탭. 예전 'ledger' 탭(0판)은 지우지 않고 그대로 둔다.
+COLS = ["매수일", "종목코드", "종목", "순위", "점수", "매수가", "금액", "근거", "지표", "기록방식", "규칙판", "기록시각"]
+LOCAL = "ledger_v1_local.csv"
 
 
 @st.cache_resource(show_spinner=False)
@@ -374,11 +388,12 @@ def sync_ledger() -> str | None:
         if str(d.date()) in have:
             continue
         pick = decide(prices, str(d.date()))
-        mode = "과거 재현" if first_time or d < pd.Timestamp.now() - pd.Timedelta(days=40) else "실시간"
+        live = not first_time and d >= LIVE_START and d >= pd.Timestamp.now() - pd.Timedelta(days=40)
+        mode = "실시간" if live else "과거 재현"
         for _, r in pick.iterrows():
             snap = {k: (None if pd.isna(r[k]) else round(float(r[k]), 4)) for k in FEATS}
-            rows.append([str(d.date()), r["t"], INFO[r["t"]]["name"], int(r["rank"]), round(float(r["prob"]), 3),
-                         round(float(prices[r["t"]].loc[d]), 4), AMOUNT, r["dirs"], json.dumps(snap), mode, now])
+            rows.append([str(d.date()), r["t"], nm(r["t"]), int(r["rank"]), round(float(r["score"]), 4),
+                         round(float(prices[r["t"]].loc[d]), 4), AMOUNT, r["dirs"], json.dumps(snap), mode, RULE_VERSION, now])
     if not rows:
         return None
     try:
@@ -398,20 +413,28 @@ def evaluate(led: pd.DataFrame) -> pd.DataFrame:
     """매수마다 3개월·6개월·1년(또는 지금까지) 수익률, S&P500 수익률, 초과수익. 수정주가 비율로 계산한다."""
     days = prices[INDEX["us"]].dropna().index
     idx = prices[INDEX["us"]].reindex(days).ffill()
+    full = prices.reindex(days).ffill()
+    pools = {}
     out = []
     for _, r in led.iterrows():
         t, d = r["종목코드"], pd.Timestamp(r["매수일"])
         if t not in prices.columns or d not in days:
             continue
-        s = prices[t].reindex(days).ffill()
+        s = full[t]
         i = days.get_loc(d)
-        row = {"매수일": d, "t": t, "name": INFO.get(t, {}).get("name", t), "rank": r["순위"], "prob": r["확률"],
-               "dirs": r["근거"], "snap": r["지표"], "mode": r["기록방식"]}
+        if d not in pools:
+            pools[d] = pool(prices, d)
+        uni = full[pools[d]]
+        row = {"매수일": d, "t": t, "name": nm(t), "rank": r["순위"], "score": r.get("점수", np.nan),
+               "dirs": r["근거"], "snap": r["지표"], "mode": r["기록방식"], "ver": r.get("규칙판", RULE_VERSION)}
         for h, n in HOLD.items():
             j = min(i + n, len(days) - 1)
             row[f"{h}_done"] = i + n < len(days)
             row[f"{h}_ret"] = s.iloc[j] / s.iloc[i] * (1 - FEE) - 1
             row[f"{h}_idx"] = idx.iloc[j] / idx.iloc[i] * (1 - FEE) - 1
+            g = uni.iloc[j] / uni.iloc[i]
+            row[f"{h}_all"] = float(g.mean()) * (1 - FEE) - 1  # 그날 고를 수 있던 종목을 모두 고르게 샀다면
+            row[f"{h}_allbeat"] = float((g > idx.iloc[j] / idx.iloc[i]).mean())  # 아무거나 골랐을 때 지수를 이길 확률
             row[f"{h}_end"] = days[j]
         out.append(row)
     return pd.DataFrame(out)
@@ -425,8 +448,9 @@ def trust(ev: pd.DataFrame, h: str, mode: str | None = None) -> dict:
     if not n:
         return {"n": 0}
     return {
-        "n": n, "hit": float((d[f"{h}_ret"] > 0).mean()), "idx_hit": float((d[f"{h}_idx"] > 0).mean()),
-        "excess": float((d[f"{h}_ret"] - d[f"{h}_idx"]).mean()), "pnl": float(d[f"{h}_ret"].sum() * AMOUNT),
+        "n": n, "hit": float((d[f"{h}_ret"] > d[f"{h}_idx"]).mean()), "base_hit": float(d[f"{h}_allbeat"].mean()),
+        "up": float((d[f"{h}_ret"] > 0).mean()),
+        "excess": float((d[f"{h}_ret"] - d[f"{h}_idx"]).mean()), "excess_all": float((d[f"{h}_ret"] - d[f"{h}_all"]).mean()), "pnl": float(d[f"{h}_ret"].sum() * AMOUNT),
         "idx_pnl": float(d[f"{h}_idx"].sum() * AMOUNT),
     }
 
@@ -443,8 +467,14 @@ def nav_curves(px: pd.DataFrame, buys: tuple) -> pd.DataFrame:
         held.iloc[i + 1 : i + 1 + HOLD["1년"], held.columns.get_loc(t)] += 1
     w = held.div(held.sum(1).replace(0, np.nan), axis=0)
     ai = (w * rets).sum(1, min_count=1)
-    allw = rets[[t for t in AVAIL]].mean(1)
-    df = pd.DataFrame({"AI 장부": ai, "S&P500": rets[INDEX["us"]], "50종목 모두": allw}).loc[start:].fillna(0)
+    mask = pd.DataFrame(np.nan, index=days, columns=px.columns)
+    for m in firsts_of(px):
+        if m >= start:
+            mask.loc[m] = 0.0
+            mask.loc[m, pool(px, m)] = 1.0
+    mask = mask.loc[start:].ffill().replace(0.0, np.nan)  # 매달 첫날 그 달 구성종목으로 바꿔 고르게 보유
+    allw = (rets.loc[start:] * mask.shift(1)).mean(1)
+    df = pd.DataFrame({"AI 장부": ai, "S&P500": rets[INDEX["us"]], ALLN: allw}).loc[start:].fillna(0)
     return (1 + df).cumprod()
 
 
@@ -838,7 +868,7 @@ if demo or led.empty:  # 연습용 데이터일 때는 저장하지 않고 화�
     for d in months_to_fill(prices):
         pick = decide(prices, str(d.date()))
         for _, r in pick.iterrows():
-            rows.append({"매수일": str(d.date()), "종목코드": r["t"], "순위": r["rank"], "확률": r["prob"], "근거": r["dirs"],
+            rows.append({"매수일": str(d.date()), "종목코드": r["t"], "순위": r["rank"], "점수": r["score"], "근거": r["dirs"],
                          "지표": json.dumps({k: (None if pd.isna(r[k]) else float(r[k])) for k in FEATS}), "기록방식": "과거 재현"})
     led = pd.DataFrame(rows)
 ev = evaluate(led) if len(led) else pd.DataFrame()
@@ -846,7 +876,7 @@ ev = evaluate(led) if len(led) else pd.DataFrame()
 tab1, tab2, tab3, tab4 = st.tabs([":material/table_view: 장부", ":material/verified: 성적", ":material/grid_view: 지도", ":material/compare_arrows: 트럼프 비교"])
 
 with tab1:
-    page_header("매매 장부", f"AI 가상 매매 · 매달 {TOPN}종목 × {AMOUNT // 10000}만 원", "table_view")
+    page_header("매매 장부", f"AI 규칙 {RULE_VERSION} · 매달 {TOPN}종목 × {AMOUNT // 10000}만 원", "table_view")
     if ev.empty:
         st.info("아직 장부가 비어 있어요.")
         st.stop()
@@ -870,6 +900,7 @@ with tab1:
         st.markdown("<div class='trio'>" + "".join(cells) + "</div>", unsafe_allow_html=True)
         diff = float(last["AI 따라 하기"] - last["S&P500"])
         st.markdown(f"<div class='note'>{pd.Timestamp(start):%Y년 %m월}부터 지금까지 AI가 S&P500보다 <b>{abs(diff):,.0f}원 {'더 벌었어요' if diff > 0 else '덜 벌었어요'}</b>. "
+                    f"{'<b>주의: ' + f'{LIVE_START:%Y년 %m월} 이전은 과거 재현이라 실제보다 좋게 나와요.</b> ' if pd.Timestamp(start) < LIVE_START else ''}"
                     f"AI 따라 하기 = 매달 AI가 고른 10종목으로 같은 비중 갈아타기(수수료·환전 반영, 세금 전) · 첫 달 그대로 = 첫 달 10종목을 계속 보유</div>",
                     unsafe_allow_html=True)
         sc = sim.reset_index().melt(sim.reset_index().columns[0], var_name="구분", value_name="금액")
@@ -883,18 +914,35 @@ with tab1:
                         .properties(height=200).configure_view(strokeWidth=0), width="stretch")
     st.markdown("<div class='lab2' style='margin-top:6px'>AI 신뢰 점수 · 매달 산 종목을 보유 기간별로 채점</div>", unsafe_allow_html=True)
     h = st.segmented_control("보유 기간", list(HOLD), default="1년", key="h", label_visibility="collapsed", width="stretch") or "1년"
-    tr = trust(ev, h)
     curve = nav_curves(prices, tuple(zip(ev["매수일"].dt.strftime("%Y-%m-%d"), ev["t"])))
     m_ai, m_ix = mdd(curve["AI 장부"]), mdd(curve["S&P500"])
-    if tr["n"]:
+
+    def trio(x: dict) -> str:
         cells = [
-            (f"{h} 적중률", pct(tr["hit"], False), T["accent"], f"{round(tr['hit'] * tr['n'])}/{tr['n']}건<br>S&P500은 {pct(tr['idx_hit'], False)}"),
-            ("S&P500 대비", f"{tr['excess'] * 100:+.1f}%p", T["sage"] if tr["excess"] > 0 else T["red"], "건당 평균<br>초과수익(비용 후)"),
-            ("최대 낙폭", f"{m_ai * 100:.0f}%", T["ink2"], f"S&P500<br>{m_ix * 100:.0f}%"),
+            (f"{h} 적중률", pct(x["hit"], False), T["accent"], f"S&P500 이긴 비율<br>아무거나 고르면 {pct(x['base_hit'], False)}"),
+            ("S&P500 대비", f"{x['excess'] * 100:+.1f}%p", T["sage"] if x["excess"] > 0 else T["red"], "건당 평균<br>초과수익(비용 후)"),
+            ("전체 대비", f"{x['excess_all'] * 100:+.1f}%p", T["sage"] if x["excess_all"] > 0 else T["red"], "S&P500 종목 전체를<br>고르게 산 것보다"),
         ]
-        st.markdown("<div class='trio'>" + "".join(
+        return "<div class='trio'>" + "".join(
             f"<div class='cardx big'><div class='lab'>{a}</div><div class='num' style='color:{c}'>{b}</div><div class='sub'>{s}</div></div>"
-            for a, b, c, s in cells) + "</div>", unsafe_allow_html=True)
+            for a, b, c, s in cells) + "</div>"
+
+    live = trust(ev, h, "실시간")
+    st.markdown(f"<div class='lab2'>진짜 기록 · 규칙 {RULE_VERSION} · {LIVE_START.year}년 {LIVE_START.month}월부터</div>", unsafe_allow_html=True)
+    if live["n"]:
+        st.markdown(trio(live), unsafe_allow_html=True)
+    else:
+        first = LIVE_START + pd.DateOffset(months={"3개월": 3, "6개월": 6, "1년": 12}[h])
+        st.markdown(f"<div class='cardx' style='text-align:center'><b>아직 채점 전이에요</b><br>"
+                    f"<span class='note'>{LIVE_START:%Y년 %m월} 첫 거래일에 첫 매수, {h} 성적은 {first:%Y년 %m월}부터 나와요. "
+                    "이 기록만 AI가 앞날을 모르는 상태에서 고른 진짜 성적이에요.</span></div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='note'>규칙 {RULE_VERSION}: 매달 첫 거래일, 그달 S&P500에 들어 있는 약 500종목 중 <b>1년 흐름(최근 1개월 뺀 12개월 수익률)이 가장 강한 10종목</b>을 "
+                "10만 원씩 사서 1년 보유해요. 성적 탭의 '함정 점검'에 이 규칙을 고른 과정이 있어요.</div>", unsafe_allow_html=True)
+    tr = trust(ev, h, "과거 재현")
+    if tr["n"]:
+        st.markdown("<div class='lab2' style='margin-top:6px'>과거 재현 · 참고용</div>", unsafe_allow_html=True)
+        st.markdown(trio(tr), unsafe_allow_html=True)
+        st.markdown("<div class='note'>과거 재현도 그때의 S&P500 종목에서 공정하게 골랐지만, 규칙을 고를 때 이 기간을 보고 골랐기 때문에 실제보다 조금 좋게 나올 수 있어요. 판단은 진짜 기록으로 하세요.</div>", unsafe_allow_html=True)
 
     months = sorted(ev["매수일"].unique(), reverse=True)
     show_all = st.toggle("5년 전체 보기", key="all_months")
@@ -912,7 +960,7 @@ with tab1:
                 tds += f"<td class='{cell_class(r[f'{h}_ret'], r[f'{h}_done'])}'>{r[f'{h}_ret'] * 100:+.0f}%</td>"
             else:
                 tds += "<td></td>"
-        body += f"<tr><th><b>{INFO[t]['name']}</b><span>{t}</span></th>{tds}</tr>"
+        body += f"<tr><th><b>{nm(t)}</b><span>{t}</span></th>{tds}</tr>"
     st.markdown(f"<div class='tbl'><table><thead><tr><th>종목 \\ 매수월</th>{head}</tr></thead><tbody>{body}</tbody></table></div>"
                 f"<div class='note'>초록 = 이익 · 빨강 = 손실 · 흰 칸 = 아직 {h}이 안 됨(지금까지) · 옆으로 밀면 과거 달</div>",
                 unsafe_allow_html=True)
@@ -926,7 +974,7 @@ with tab1:
     tag = f"<span class='tag'>{r['mode']}</span>"
     body = (f"<h4>{r['name']} · {pd.Timestamp(r['매수일']):%Y.%m} 매수 {tag}</h4>"
             f"<b>왜 샀나 (산 날 기록)</b><br>" + "<br>".join(f"· {x}" for x in reason_lines(r))
-            + f"<br>1년 뒤 S&P500보다 더 오를 가능성 {pct(float(r['prob']), False)} ({int(r['rank'])}위)")
+            + f"<br>그달 S&P500 종목 중 1년 흐름 {int(r['rank'])}위")
     head2 = f"결과 분석 ({h}, {'확정' if r[f'{h}_done'] else '아직 진행 중'}: {pct(r[f'{h}_ret'])}, {won(r[f'{h}_ret'] * AMOUNT)})"
     body += f"<br><br><b>{head2}</b><br>" + "<br>".join(f"· {x}" for x in why_lines(r, h))
     st.markdown(f"<div class='cardx why'>{body}</div>", unsafe_allow_html=True)
@@ -935,32 +983,43 @@ with tab1:
 
 with tab2:
     page_header("성적", "신뢰 점수", "verified")
-    st.markdown("<div class='lab2'>누적 수익률(%) · 과거 5년 재현</div>", unsafe_allow_html=True)
+    st.markdown("<div class='lab2'>누적 수익률(%) · 과거 5년 재현(참고용)</div>", unsafe_allow_html=True)
     c = curve.reset_index().melt("Date" if "Date" in curve.reset_index().columns else curve.reset_index().columns[0], var_name="구분", value_name="가치")
     c.columns = ["날짜", "구분", "가치"]
     c["가치"] = (c["가치"] - 1) * 100
     ch = (alt.Chart(c).mark_line(strokeWidth=2)
           .encode(x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%y", grid=False)),
                   y=alt.Y("가치:Q", title=None, axis=alt.Axis(format="+.0f")),
-                  color=alt.Color("구분:N", scale=alt.Scale(domain=["AI 장부", "S&P500", "50종목 모두"], range=[T["accent"], T["ink"], T["gold"]]),
+                  color=alt.Color("구분:N", scale=alt.Scale(domain=["AI 장부", "S&P500", ALLN], range=[T["accent"], T["ink"], T["gold"]]),
                                   legend=None),
                   tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), "구분:N", alt.Tooltip("가치:Q", format="+.1f")])
           .properties(height=260).configure_view(strokeWidth=0))
     st.altair_chart(ch, width="stretch")
-    rows = []
-    for hh in HOLD:
-        x = trust(ev, hh)
-        if x["n"]:
-            rows.append([hh, f"{x['n']}건", pct(x["hit"], False), pct(x["idx_hit"], False), f"{x['excess'] * 100:+.1f}%p",
-                         f"{x['pnl'] / 10000:+,.0f}만"])
-    heads = ["보유", "건수", "적중률", "S&P500<br>적중률", "S&P500<br>대비", "손익<br>합계"]
-    st.markdown("<div class='tbl'><table class='plain'><thead><tr>" + "".join(f"<td>{c}</td>" for c in heads) + "</tr></thead><tbody>"
-                + "".join("<tr>" + "".join(f"<td>{v}</td>" for v in row) + "</tr>" for row in rows) + "</tbody></table></div>",
+    heads = ["보유", "건수", "적중률", "아무거나<br>고르면", "S&P500<br>대비", "고르게<br>산 것 대비", "손익<br>합계"]
+    for mode, lab in [("실시간", f"진짜 기록 · 규칙 {RULE_VERSION}({RULE_FROZEN} 고정)"), ("과거 재현", "과거 재현 · 참고용")]:
+        rows = []
+        for hh in HOLD:
+            x = trust(ev, hh, mode)
+            if x["n"]:
+                rows.append([hh, f"{x['n']}건", pct(x["hit"], False), pct(x["base_hit"], False), f"{x['excess'] * 100:+.1f}%p", f"{x['excess_all'] * 100:+.1f}%p",
+                             f"{x['pnl'] / 10000:+,.0f}만"])
+        st.markdown(f"<div class='lab2' style='margin-top:8px'>{lab}</div>", unsafe_allow_html=True)
+        if not rows:
+            st.markdown(f"<div class='note'>아직 채점된 건이 없어요. {LIVE_START:%Y년 %m월}부터 쌓여요.</div>", unsafe_allow_html=True)
+            continue
+        st.markdown("<div class='tbl'><table class='plain'><thead><tr>" + "".join(f"<td>{c}</td>" for c in heads) + "</tr></thead><tbody>"
+                    + "".join("<tr>" + "".join(f"<td>{v}</td>" for v in row) + "</tr>" for row in rows) + "</tbody></table></div>",
+                    unsafe_allow_html=True)
+    st.markdown("<div class='cardx why' style='margin-top:10px'><b style='font-size:1rem'>함정 점검</b><br>"
+                "· <b>미래 정보</b>: 매달 판단은 그날까지의 주가만 써요. <span class='pos'>통과</span><br>"
+                "· <b>종목 목록</b>: 오늘의 인기 종목이 아니라, 그 달에 실제로 S&P500에 있던 약 500종목(나중에 빠지거나 사라진 종목 포함)에서 골라요. "
+                "<span class='pos'>통과</span> 다만 2016~2018년 종목의 약 20%는 무료 자료에 주가가 없어 빠졌어요. <span class='neg'>한계</span><br>"
+                "· <b>결과 보고 고치기</b>: 고르는 방법 후보 5가지를 2016~2022년 기록으로만 비교해 고르고, 2023년 12월 이후 기록으로 한 번만 시험했어요. "
+                f"규칙은 {RULE_FROZEN}에 고정했고, 바꾸면 새 판으로 따로 세요. <span class='pos'>통과</span><br>"
+                "· <b>적중의 뜻</b>: 오르기만 하면 맞은 걸로 치면 오르는 장에선 누구나 높게 나와요. 그래서 'S&P500보다 더 올랐나'로 채점하고, 아무 종목이나 골랐을 때의 확률과 나란히 보여 줘요.<br>"
+                "· <b>남은 위험</b>: 1년 흐름이 강한 종목은 한꺼번에 꺾일 때가 있어요(예: 2018년, 2025년 일부). 몇 년씩 지수에 질 수도 있어요.</div>",
                 unsafe_allow_html=True)
-    live_n = int((ev["mode"] == "실시간").sum())
-    st.markdown(f"<div class='note'>위 숫자는 과거 재현 {int((ev['mode'] == '과거 재현').sum())}건 기준이에요. "
-                f"실시간 기록은 {live_n}건{'이고, 다음 달 첫 거래일부터 쌓여요' if not live_n else ''}.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='note'>최대 낙폭: AI 장부 {m_ai * 100:.0f}% · S&P500 {m_ix * 100:.0f}% · 50종목 모두 {mdd(curve['50종목 모두']) * 100:.0f}%<br>"
+    st.markdown(f"<div class='note'>최대 낙폭: AI 장부 {m_ai * 100:.0f}% · S&P500 {m_ix * 100:.0f}% · 고르게 {mdd(curve[ALLN]) * 100:.0f}%<br>"
                 "손익은 건당 10만 원 기준, 수수료·환전 0.25% 반영, 세금 전. 실시간 기록이 1년 넘게 쌓여야 의미가 커요.</div>",
                 unsafe_allow_html=True)
 

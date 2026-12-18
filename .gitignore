@@ -4,3 +4,4 @@ __pycache__/
 .streamlit/secrets.toml
 notes_local.csv
 ledger_local.csv
+ledger_v1_local.csv
