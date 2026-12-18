@@ -601,6 +601,169 @@ def heatmap(span: str, held: set = frozenset()):
 
 
 
+# ------------------------------------------------------------------ 임기 비교 (트럼프 1기 vs 2기)
+TERMS = {"1기": pd.Timestamp("2017-01-20"), "2기": pd.Timestamp("2025-01-20")}
+TERM_DAYS = 1461
+TERM_ASSETS = [  # (이름, FRED 코드, 야후 티커, 로그 축)
+    ("S&P500", "SP500", "^GSPC", False),
+    ("나스닥 종합", "NASDAQCOM", "^IXIC", False),
+    ("SCHD (가격)", None, "SCHD", False),
+    ("SCHD (배당 포함)", None, "SCHD*", False),
+    ("비트코인", "CBBTCUSD", "BTC-USD", True),
+    ("이더리움", "CBETHUSD", "ETH-USD", True),
+]
+
+
+@st.cache_data(ttl=60 * 60 * 6, show_spinner="임기 비교 데이터 받는 중...")
+def term_data() -> tuple:
+    """자산별 일별 종가(2016-12부터). FRED를 먼저 쓰고, 안 되면 야후."""
+    out, src = {}, {}
+    for name, fred, yh, _ in TERM_ASSETS:
+        s = None
+        if fred:
+            try:
+                r = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={fred}&cosd=2016-12-01", timeout=15,
+                                 headers={"User-Agent": "Mozilla/5.0"})
+                df = pd.read_csv(pd.io.common.StringIO(r.text))
+                df.columns = ["date", "v"]
+                s = pd.Series(pd.to_numeric(df["v"], errors="coerce").values, index=pd.to_datetime(df["date"])).dropna()
+                if s.index[0] > TERMS["1기"] - pd.Timedelta(days=10):
+                    s = None  # 1기 시작이 빠져 있으면 쓰지 않는다
+                else:
+                    src[name] = "FRED"
+            except Exception:  # noqa: BLE001
+                s = None
+        if s is None and name in ("비트코인", "이더리움"):
+            try:
+                a = "btc" if name == "비트코인" else "eth"
+                r = requests.get("https://community-api.coinmetrics.io/v4/timeseries/asset-metrics",
+                                 params={"assets": a, "metrics": "PriceUSD", "start_time": "2016-12-01", "page_size": 10000, "frequency": "1d"}, timeout=20)
+                js = r.json()["data"]
+                s = pd.Series([float(x["PriceUSD"]) for x in js], index=pd.to_datetime([x["time"][:10] for x in js])).dropna()
+                src[name] = "Coin Metrics"
+            except Exception:  # noqa: BLE001
+                s = None
+        if s is None:
+            try:
+                import yfinance as yf
+
+                adj = yh.endswith("*")
+                h = yf.Ticker(yh.rstrip("*")).history(start="2016-12-01", auto_adjust=adj)
+                s = h["Close"].dropna()
+                s.index = s.index.tz_localize(None).normalize()
+                src[name] = "Yahoo"
+            except Exception:  # noqa: BLE001
+                s = None
+        if s is not None and len(s):
+            out[name] = s
+    return out, src
+
+
+def term_paths(s: pd.Series) -> dict:
+    """임기별로 (진행률 0~100, 첫날 대비 비율). 기준값 = 임기 시작일 당일 또는 직전 종가."""
+    res = {}
+    for k, t0 in TERMS.items():
+        base = s.loc[:t0]
+        if base.empty:
+            continue
+        b = float(base.iloc[-1])
+        seg = s.loc[t0 + pd.Timedelta(days=1): t0 + pd.Timedelta(days=TERM_DAYS)]
+        prog = (seg.index - t0).days / TERM_DAYS * 100
+        res[k] = pd.DataFrame({"진행률": np.r_[0.0, prog], "비율": np.r_[1.0, seg.values / b]})
+    return res
+
+
+def shape_all(paths: dict, nows: dict) -> dict:
+    """추세 모양: 1기는 임기 전체의 최저 = 0, 최고 = 100(로그값 기준).
+    2기는 지금까지의 최저·최고가 1기의 같은 구간 최저·최고와 겹치도록 늘이거나 줄인다(시작 가격 차이를 없앰)."""
+    out = {}
+    a = paths.get("1기")
+    if a is None:
+        return {k: np.log(d["비율"]) * 0 for k, d in paths.items()}
+    la = np.log(a["비율"])
+    lo, hi = float(la.min()), float(la.max())
+    sa = (la - lo) / (hi - lo if hi > lo else 1) * 100
+    out["1기"] = sa
+    wa = sa[a["진행률"] <= nows["1기"]]
+    if "2기" in paths:
+        b = paths["2기"]
+        lb = np.log(b["비율"])
+        wb = lb[b["진행률"] <= nows["2기"]]
+        b_lo, b_hi = float(wb.min()), float(wb.max())
+        out["2기"] = (lb - b_lo) / (b_hi - b_lo if b_hi > b_lo else 1) * (float(wa.max()) - float(wa.min())) + float(wa.min())
+    return out
+
+
+def term_chart(name: str, paths: dict, nows: dict, log: bool, shape: bool = False):
+    now_p = nows["2기"]
+    sc = shape_all(paths, nows)
+    rows = []
+    for k, d in paths.items():
+        rows.append(d.assign(임기=k, 모양=sc[k]))
+    df = pd.concat(rows)
+    df["수익률"] = (df["비율"] - 1) * 100
+    df["지수"] = df["비율"] * 100
+    if shape:
+        log = False
+    yf_ = "모양" if shape else "지수" if log else "수익률"
+    ytitle = "추세 (0~100)" if shape else "첫날 = 100 (로그)" if log else "첫날 대비(%)"
+    color = alt.Color("임기:N", scale=alt.Scale(domain=["1기", "2기"], range=["#9C978C", T["accent"]]), legend=None)
+    y = alt.Y(f"{yf_}:Q", title=ytitle, scale=alt.Scale(type="log") if log else alt.Scale(zero=False))
+    base = alt.Chart(df).encode(x=alt.X("진행률:Q", title="임기 진행률", scale=alt.Scale(domain=[0, 100])), y=y, color=color)
+    lines = base.mark_line(strokeWidth=1.8, clip=True)
+    zero = alt.Chart(pd.DataFrame({"v": [100.0 if log else 0.0]})).mark_rule(color=T["line"]).encode(y=alt.Y("v:Q"))
+    now = alt.Chart(pd.DataFrame({"x": [now_p]})).mark_rule(color=T["ink"], strokeDash=[4, 3]).encode(x="x:Q")
+    now_t = alt.Chart(pd.DataFrame({"x": [now_p], "t": ["현재"]})).mark_text(dy=4, dx=16, fontWeight="bold", color=T["ink"]).encode(
+        x="x:Q", y=alt.value(8), text="t:N")
+    pts = []
+    for k, d in paths.items():
+        dd = d[d["진행률"] <= nows[k]]
+        if len(dd):
+            r = dd.iloc[-1]
+            m = float(sc[k].loc[dd.index[-1]])
+            pts.append({"임기": k, "진행률": float(r["진행률"]), "수익률": (r["비율"] - 1) * 100, "지수": r["비율"] * 100, "모양": m,
+                        "lab": f"{m:.0f}" if shape else f"{(r['비율'] - 1) * 100:+.1f}%"})
+    P = pd.DataFrame(pts)
+    dots = alt.Chart(P).mark_point(filled=True, size=60).encode(x="진행률:Q", y=y, color=color)
+    labs = (alt.Chart(P[P["임기"] == "2기"]).mark_text(align="left", dx=6, dy=-9, fontWeight="bold", fontSize=12).encode(x="진행률:Q", y=y, text="lab:N", color=color)
+            + alt.Chart(P[P["임기"] == "1기"]).mark_text(align="left", dx=6, dy=10, fontWeight="bold", fontSize=12).encode(x="진행률:Q", y=y, text="lab:N", color=color))
+    layers = lines + now + now_t + dots + labs if shape else lines + zero + now + now_t + dots + labs
+    return layers.properties(height=210).configure_view(strokeWidth=0)
+
+
+def peak_shift(paths: dict, now_p: float) -> float:
+    """2기 고점 시점을 1기 고점 시점(같은 구간 안)에 맞추려면 2기를 얼마나 옮겨야 하나."""
+    a, b = paths["1기"], paths["2기"]
+    p2 = float(b.loc[b["비율"].idxmax(), "진행률"])
+    w = a[a["진행률"] <= min(100, now_p + 15)]
+    p1 = float(w.loc[w["비율"].idxmax(), "진행률"])
+    return p1 - p2
+
+
+def term_summary(name: str, paths: dict, nows: dict) -> str:
+    if "1기" not in paths or "2기" not in paths:
+        return f"<b>{name}</b>: 데이터가 부족해요."
+    a, b = paths["1기"], paths["2기"]
+    now_p = nows["2기"]
+    r1 = float(a[a["진행률"] <= nows["1기"]]["비율"].iloc[-1] - 1)
+    r2 = float(b["비율"].iloc[-1] - 1)
+    lo = max(0.0, float(b["진행률"].min()))
+    grid = np.arange(lo, now_p, 0.5)
+    ya = np.interp(grid, a["진행률"], np.log(a["비율"]))
+    yb = np.interp(grid, b["진행률"], np.log(b["비율"]))
+    corr = float(np.corrcoef(ya, yb)[0, 1]) if len(grid) > 5 else np.nan
+    same_sign = np.sign(r1) == np.sign(r2)
+    close = abs(r1 - r2) < max(0.1, 0.5 * abs(r1))
+    if same_sign and close and corr > 0.5:
+        verdict = "<b>비슷하게</b> 흘러가고 있어요"
+    elif same_sign:
+        verdict = "방향은 같지만 <b>크기가 달라요</b>"
+    else:
+        verdict = "<b>다르게</b> 흘러가고 있어요"
+    shape = "흐름 모양도 닮았어요" if corr > 0.5 else "흐름 모양은 꽤 달라요" if corr < 0.2 else "흐름 모양은 조금 닮았어요"
+    return f"<b>{name}</b>: 1기 같은 지점 {pct(r1)}, 2기 지금 {pct(r2)}. {verdict}. {shape}(닮은 정도 {corr:.2f})."
+
+
 def why_lines(r: pd.Series, h: str) -> list:
     """결과 분석: S&P500 대비, 맞은 지표·틀린 지표, 크게 움직인 날의 실적 발표와 뉴스."""
     t, name = r["t"], r["name"]
@@ -680,7 +843,7 @@ if demo or led.empty:  # 연습용 데이터일 때는 저장하지 않고 화�
     led = pd.DataFrame(rows)
 ev = evaluate(led) if len(led) else pd.DataFrame()
 
-tab1, tab2, tab3 = st.tabs([":material/table_view: 매매 장부", ":material/verified: 성적", ":material/grid_view: 시장 지도"])
+tab1, tab2, tab3, tab4 = st.tabs([":material/table_view: 장부", ":material/verified: 성적", ":material/grid_view: 지도", ":material/compare_arrows: 트럼프 비교"])
 
 with tab1:
     page_header("매매 장부", f"AI 가상 매매 · 매달 {TOPN}종목 × {AMOUNT // 10000}만 원", "table_view")
@@ -715,7 +878,7 @@ with tab1:
                         .encode(x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%y.%m", grid=False)),
                                 y=alt.Y("금액:Q", title=None, scale=alt.Scale(zero=False), axis=alt.Axis(labelExpr="format(datum.value / 10000, ',.0f') + '만'")),
                                 color=alt.Color("구분:N", scale=alt.Scale(domain=["AI 따라 하기", "S&P500", "첫 달 그대로"], range=[T["accent"], T["ink"], T["gold"]]),
-                                                legend=alt.Legend(orient="top", title=None)),
+                                                legend=None),
                                 tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), "구분:N", alt.Tooltip("금액:Q", format=",.0f")])
                         .properties(height=200).configure_view(strokeWidth=0), width="stretch")
     st.markdown("<div class='lab2' style='margin-top:6px'>AI 신뢰 점수 · 매달 산 종목을 보유 기간별로 채점</div>", unsafe_allow_html=True)
@@ -780,7 +943,7 @@ with tab2:
           .encode(x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%y", grid=False)),
                   y=alt.Y("가치:Q", title=None, axis=alt.Axis(format="+.0f")),
                   color=alt.Color("구분:N", scale=alt.Scale(domain=["AI 장부", "S&P500", "50종목 모두"], range=[T["accent"], T["ink"], T["gold"]]),
-                                  legend=alt.Legend(orient="top", title=None)),
+                                  legend=None),
                   tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), "구분:N", alt.Tooltip("가치:Q", format="+.1f")])
           .properties(height=260).configure_view(strokeWidth=0))
     st.altair_chart(ch, width="stretch")
@@ -837,3 +1000,54 @@ with tab3:
                     unsafe_allow_html=True)
     else:
         st.markdown("<div class='note'>최근 5년 동안 AI가 이 종목을 산 적은 없어요.</div>", unsafe_allow_html=True)
+
+with tab4:
+    page_header("트럼프 1기 vs 2기", "임기 비교", "compare_arrows")
+    data, src = term_data()
+    if not data and demo:  # 연습용: 실제 데이터를 못 받을 때만
+        rng = np.random.default_rng(1)
+        dd = pd.bdate_range("2016-12-01", pd.Timestamp.now())
+        for name, _, _, log in TERM_ASSETS:
+            v = 0.035 if log else 0.01
+            data[name] = pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0004, v, len(dd)))), index=dd)
+        src = {"x": "연습용 무작위"}
+    now_p = (pd.Timestamp.now().normalize() - TERMS["2기"]).days / TERM_DAYS * 100
+    same_day = TERMS["1기"] + pd.Timedelta(days=round(now_p / 100 * TERM_DAYS))
+    st.markdown(f"<div class='note' style='margin-bottom:8px'>임기 첫날 = 0, 마지막 날 = 100. 지금은 <b>{now_p:.1f}</b> 지점이고, 1기의 같은 지점은 {same_day:%Y-%m-%d}예요. 매일 자동으로 늘어나요.</div>",
+                unsafe_allow_html=True)
+    view = st.segmented_control("보기", ["추세 모양", "고점 맞춤", "실제 수익률"], default="추세 모양", key="tshape",
+                                label_visibility="collapsed", width="stretch") or "추세 모양"
+    shape = view != "실제 수익률"
+    if view == "고점 맞춤":
+        st.markdown("<div class='note' style='margin-bottom:8px'>2기 선을 옆으로 옮겨 2기 고점을 1기 고점과 같은 지점에 맞췄어요(자산마다 매일 자동 계산). "
+                    "옮기면 원래보다 닮아 보이기 쉬우니 참고로만 보세요.</div>", unsafe_allow_html=True)
+    elif shape:
+        st.markdown("<div class='note' style='margin-bottom:8px'>시작 가격이 달라도 모양만 비교하도록 맞췄어요. 1기는 임기 전체의 최저 0 ~ 최고 100, 2기는 지금까지의 최저·최고를 1기 같은 구간의 최저·최고에 겹쳤어요.</div>",
+                    unsafe_allow_html=True)
+    sums = []
+    for name, _, _, log in TERM_ASSETS:
+        if name not in data:
+            st.markdown(f"<div class='note'>{name} 데이터를 받지 못했어요.</div>", unsafe_allow_html=True)
+            continue
+        paths = term_paths(data[name])
+        nows = {"1기": now_p, "2기": now_p}
+        title = name
+        if view == "고점 맞춤" and "1기" in paths and "2기" in paths:
+            sh = peak_shift(paths, now_p)
+            paths["2기"] = paths["2기"].assign(진행률=paths["2기"]["진행률"] + sh)
+            nows = {"1기": now_p + sh, "2기": now_p + sh}
+            title = f"{name} (2기 {sh:+.0f} 지점 이동)"
+        if "1기" not in paths or "2기" not in paths:
+            st.markdown(f"<div class='note'>{name}: 데이터가 부족해요.</div>", unsafe_allow_html=True)
+            sums.append(term_summary(name, paths, nows))
+            continue
+        st.markdown(f"<div style='text-align:center;font-weight:800;font-size:1rem;margin-top:10px'>{title}</div>"
+                    f"<div class='note' style='margin:2px 0 -4px'><span style='color:#9C978C'>━</span> 1기(전체) &nbsp; "
+                    f"<span style='color:{T['accent']}'>━</span> 2기(오늘까지)</div>", unsafe_allow_html=True)
+        st.altair_chart(term_chart(title, paths, nows, log, shape), width="stretch")
+        sums.append(term_summary(name, paths, nows))
+    if sums:
+        st.markdown("<div class='cardx why'><b style='font-size:1rem'>비슷하게 흘러가나?</b><br>" + "<br>".join(f"· {x}" for x in sums) + "</div>",
+                    unsafe_allow_html=True)
+    st.markdown("<div class='note'>지수·코인은 가격 기준, SCHD는 가격과 배당 재투자 기준 둘 다. 닮은 정도는 두 선의 모양이 얼마나 같이 움직였는지(1에 가까울수록 닮음). "
+                f"출처: {', '.join(sorted(set(src.values()))) or '-'}</div>", unsafe_allow_html=True)
