@@ -1,162 +1,180 @@
-"""캐릭터 성장기 대시보드 (Streamlit)
+"""주식 예측 노트 (Streamlit)
 
-캐릭터 50명의 지난 기록(차트)을 성장기로 보고, 지금 1년 흐름과 닮은 다른 캐릭터들의
-과거 구간이 그다음 1·2달 동안 어떻게 컸는지로 앞으로 잘 클 캐릭터를 추린다.
+종목 하나를 골라 1주/1개월 뒤 방향을 앱과 내가 각각 예측하고, 기간이 지나면 자동으로 채점해
+왜 맞았는지·틀렸는지 보여 준다. 화면은 탭 3개: 예측하기 / 결과 확인 / 내 성적.
 
 실행:  streamlit run app.py
 """
+import json
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+import altair as alt
 import numpy as np
 import pandas as pd
+import requests
 import streamlit as st
 
-st.set_page_config(page_title="대시보드", page_icon="📊", layout="centered")
+st.set_page_config(page_title="주식 예측 노트", page_icon="📊", layout="centered")
+
+# ------------------------------------------------------------------ 색
+T = {
+    "paper": "#FAF9F5", "card": "#FFFFFF", "sub": "#F2EFE9", "line": "#DCD8CE",
+    "ink": "#191918", "ink2": "#55514A", "ink3": "#736F66",
+    "accent": "#D97757", "accent_d": "#C26344", "accent_l": "#FDF2EE",
+    "sage": "#4A6B5D", "sage_l": "#EBF2EE", "gold": "#D4A359", "red": "#C84B31",
+}
+
+st.markdown(
+    f"""
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,1,0" />
+<style>
+.block-container {{ padding-top: 2.2rem; max-width: 760px; }}
+html, body, [class*="css"] {{ font-variant-numeric: tabular-nums; }}
+.ph {{ display:flex; align-items:center; gap:14px; padding-bottom:12px; margin-bottom:6px;
+      border-bottom:1px solid {T['line']}; position:relative; }}
+.ph::after {{ content:""; position:absolute; left:0; bottom:-1px; width:120px; height:3px;
+      background:{T['accent']}; border-radius:3px; }}
+.ph-ic {{ width:52px; height:52px; border-radius:16px; display:flex; align-items:center; justify-content:center;
+      background:linear-gradient(135deg, #E8906F, {T['accent_d']}); color:#fff; }}
+.ph-ic span {{ font-size:30px; }}
+.ph-pill {{ display:inline-block; font-size:.72rem; font-weight:700; color:{T['accent_d']};
+      background:{T['accent_l']}; border-radius:999px; padding:2px 10px; }}
+.ph-t {{ font-size:1.65rem; font-weight:800; color:{T['ink']}; line-height:1.2; }}
+.ms {{ font-family:'Material Symbols Rounded'; font-weight:normal; font-style:normal; line-height:1;
+      letter-spacing:normal; text-transform:none; display:inline-block; white-space:nowrap;
+      -webkit-font-feature-settings:'liga'; vertical-align:-4px; }}
+.cardx {{ background:{T['card']}; border:1px solid {T['line']}; border-radius:14px; padding:16px 18px;
+      box-shadow:0 2px 10px rgba(25,25,24,.04); margin-bottom:10px; }}
+.big {{ text-align:center; }}
+.big .lab {{ font-size:.85rem; color:{T['ink3']}; font-weight:600; }}
+.big .num {{ font-size:2.1rem; font-weight:800; line-height:1.15; }}
+.big .sub {{ font-size:.8rem; color:{T['ink2']}; }}
+.tip {{ display:flex; gap:10px; align-items:flex-start; padding:7px 0; color:{T['ink']}; font-size:.95rem; }}
+.tip .ms {{ font-size:20px; color:{T['accent']}; }}
+.res {{ display:flex; align-items:center; justify-content:space-between; gap:8px; }}
+.res .who {{ font-weight:700; color:{T['ink']}; }}
+.res .meta {{ font-size:.8rem; color:{T['ink3']}; }}
+.chip {{ display:inline-block; border-radius:999px; padding:3px 12px; font-weight:700; font-size:.85rem; }}
+.ok {{ background:{T['sage_l']}; color:{T['sage']}; }}
+.no {{ background:{T['accent_l']}; color:{T['accent_d']}; }}
+.wait {{ background:{T['sub']}; color:{T['ink2']}; }}
+.duo {{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }}
+.trio {{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }}
+.duo .cardx, .trio .cardx {{ margin-bottom:0; padding:14px 8px; }}
+.meta2 {{ font-size:.8rem; color:{T['ink3']}; margin-bottom:8px; }}
+div[data-testid="stExpander"] details {{ background:{T['card']}; border:1px solid {T['line']}; border-radius:14px;
+      box-shadow:0 2px 10px rgba(25,25,24,.04); }}
+div[data-testid="stExpander"] summary p {{ font-size:.98rem; }}
+.st-key-pickrow {{ gap:10px; }}
+.note {{ font-size:.82rem; color:{T['ink3']}; text-align:center; margin-top:4px; }}
+.why b {{ color:{T['ink']}; }}
+.why {{ color:{T['ink2']}; font-size:.93rem; line-height:1.65; }}
+.why a {{ color:{T['accent_d']}; text-decoration:none; }}
+div[data-testid="stTabs"] button p {{ font-weight:700; font-size:1rem; }}
+.st-key-up button, .st-key-down button {{ height:52px; font-size:1.05rem; font-weight:800; border-radius:12px; }}
+.st-key-up button {{ background:{T['sage_l']}; color:{T['sage']}; border:none; }}
+.st-key-down button {{ background:{T['accent_l']}; color:{T['accent_d']}; border:none; }}
+@media (max-width:640px) {{
+  .block-container {{ padding-left:.9rem; padding-right:.9rem; padding-top:1.2rem; }}
+  .ph-t {{ font-size:1.35rem; }}
+  .big .num {{ font-size:1.5rem; }}
+  .trio .big .num {{ font-size:1.3rem; }}
+  .big .sub {{ font-size:.72rem; }}
+}}
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+
+def ms(name: str) -> str:
+    return f"<span class='ms'>{name}</span>"
+
+
+def page_header(title: str, group: str, icon: str):
+    st.markdown(
+        f"<div class='ph'><div class='ph-ic'>{ms(icon)}</div>"
+        f"<div><span class='ph-pill'>{group}</span><div class='ph-t'>{title}</div></div></div>",
+        unsafe_allow_html=True,
+    )
 
 
 # ------------------------------------------------------------------ 비밀번호
 def check_password() -> bool:
-    """공개 저장소이므로 비밀번호는 코드에 쓰지 않고 st.secrets["APP_PASSWORD"]에서 읽는다."""
-    import hmac
-
-    try:
-        expected = st.secrets["APP_PASSWORD"]
-    except Exception:  # noqa: BLE001
-        st.error(
-            "APP_PASSWORD가 설정되지 않아 앱을 잠가 두었어요.\n\n"
-            "Streamlit Cloud: 앱 Settings → Secrets 에 `APP_PASSWORD = \"원하는비밀번호\"` 추가\n\n"
-            "내 컴퓨터: `.streamlit/secrets.toml` 파일에 같은 줄 추가"
-        )
-        return False
-    if st.session_state.get("authed"):
+    if st.session_state.get("auth_ok"):
         return True
-    pw = st.text_input("🔒 비밀번호", type="password")
-    if pw:
-        if hmac.compare_digest(pw, str(expected)):
-            st.session_state["authed"] = True
-            st.rerun()
-        else:
-            st.error("비밀번호가 틀렸어요.")
+    try:
+        pw = st.secrets["APP_PASSWORD"]
+    except Exception:  # noqa: BLE001
+        pw = None
+    page_header("주식 예측 노트", "로그인", "lock")
+    if not pw:
+        st.error("비밀번호가 설정되지 않았어요. 앱 Settings → Secrets에 APP_PASSWORD를 넣어 주세요.")
+        return False
+    with st.form("login"):
+        typed = st.text_input("비밀번호", type="password", label_visibility="collapsed", placeholder="비밀번호")
+        if st.form_submit_button("들어가기", type="primary", width="stretch"):
+            if typed == pw:
+                st.session_state["auth_ok"] = True
+                st.rerun()
+            st.error("비밀번호가 맞지 않아요.")
     return False
 
 
 if not check_password():
     st.stop()
 
-
-# ------------------------------------------------------------------ 캐릭터 50명
-# 클래스 = 캐릭터가 하는 일(업종). 같은 일을 하는 캐릭터들은 같은 바람을 맞아 함께 크거나 함께 주춤하는 일이 많다.
-CLASSES = {
-    "IT": ("🧙 마법사", "기술 (반도체, 소프트웨어)", "보이지 않는 것으로 세상을 바꿔요"),
-    "HC": ("✝️ 성직자", "의료, 제약", "사람을 치료해요"),
-    "FIN": ("💰 상인", "금융 (은행, 카드, 보험)", "돈을 굴려요"),
-    "EN": ("⚔️ 전사", "에너지 (석유, 가스)", "힘이 세지만 유가라는 날씨에 크게 흔들려요"),
-    "IND": ("🛡️ 기사", "산업 (항공, 기계, 운송)", "나라의 기반을 지켜요"),
-    "CD": ("🎻 음유시인", "여가·소비 (자동차, 쇼핑, 외식)", "사람들의 즐거움을 팔아요"),
-    "CS": ("🌾 농부", "생활필수품 (식품, 생활용품)", "언제나 필요한 것을 꾸준히 만들어요"),
-    "COM": ("📡 소환사", "통신, 미디어", "멀리 있는 것을 불러와요"),
-    "UT": ("⚗️ 연금술사", "전기, 가스 공급", "에너지를 바꿔서 나눠 줘요"),
-    "MAT": ("🔨 대장장이", "소재 (화학, 금속)", "다른 캐릭터가 쓸 재료를 만들어요"),
-}
-
-CHARS = [
-    ("AAPL", "애플", "아이폰·맥을 만드는 회사", "IT"),
-    ("MSFT", "마이크로소프트", "윈도우·오피스·클라우드", "IT"),
-    ("NVDA", "엔비디아", "AI용 그래픽 칩", "IT"),
-    ("AMZN", "아마존", "온라인 쇼핑·클라우드", "CD"),
-    ("GOOGL", "알파벳(구글)", "검색·유튜브", "COM"),
-    ("META", "메타", "페이스북·인스타그램", "COM"),
-    ("AVGO", "브로드컴", "통신·네트워크 칩", "IT"),
-    ("TSLA", "테슬라", "전기차", "CD"),
-    ("BRK-B", "버크셔 해서웨이", "워런 버핏이 이끄는 지주회사", "FIN"),
-    ("JPM", "JP모건", "미국 최대 은행", "FIN"),
-    ("LLY", "일라이 릴리", "비만·당뇨 치료제", "HC"),
-    ("V", "비자", "카드 결제망", "FIN"),
-    ("WMT", "월마트", "대형 할인마트", "CS"),
-    ("XOM", "엑슨모빌", "석유·가스", "EN"),
-    ("UNH", "유나이티드헬스", "건강보험·의료 서비스", "HC"),
-    ("MA", "마스터카드", "카드 결제망", "FIN"),
-    ("ORCL", "오라클", "데이터베이스·클라우드", "IT"),
-    ("COST", "코스트코", "회원제 창고형 마트", "CS"),
-    ("HD", "홈디포", "집수리·인테리어 용품점", "CD"),
-    ("PG", "P&G", "세제·면도기·기저귀", "CS"),
-    ("JNJ", "존슨앤드존슨", "의약품·의료기기", "HC"),
-    ("NFLX", "넷플릭스", "영상 스트리밍", "COM"),
-    ("BAC", "뱅크오브아메리카", "대형 은행", "FIN"),
-    ("ABBV", "애브비", "면역질환 치료제", "HC"),
-    ("CRM", "세일즈포스", "기업용 고객관리 소프트웨어", "IT"),
-    ("KO", "코카콜라", "음료", "CS"),
-    ("CVX", "셰브론", "석유·가스", "EN"),
-    ("MRK", "머크", "의약품·백신", "HC"),
-    ("AMD", "AMD", "컴퓨터·서버용 칩", "IT"),
-    ("PEP", "펩시코", "음료·과자", "CS"),
-    ("CSCO", "시스코", "인터넷 네트워크 장비", "IT"),
-    ("TMO", "써모피셔", "실험·연구 장비", "HC"),
-    ("ADBE", "어도비", "포토샵·PDF", "IT"),
-    ("WFC", "웰스파고", "대형 은행", "FIN"),
-    ("MCD", "맥도날드", "햄버거 프랜차이즈", "CD"),
-    ("ACN", "액센츄어", "IT 컨설팅", "IT"),
-    ("LIN", "린데", "산업용 가스", "MAT"),
-    ("IBM", "IBM", "기업용 IT 서비스", "IT"),
-    ("ABT", "애보트", "의료·진단 기기", "HC"),
-    ("GE", "GE 에어로스페이스", "항공기 엔진", "IND"),
-    ("DIS", "디즈니", "영화·테마파크", "COM"),
-    ("QCOM", "퀄컴", "스마트폰 칩", "IT"),
-    ("CAT", "캐터필러", "건설·광산 장비", "IND"),
-    ("TXN", "텍사스 인스트루먼트", "전자기기용 칩", "IT"),
-    ("INTU", "인튜이트", "세금·회계 소프트웨어", "IT"),
-    ("AMGN", "암젠", "바이오 의약품", "HC"),
-    ("PM", "필립모리스", "담배", "CS"),
-    ("GS", "골드만삭스", "투자은행", "FIN"),
-    ("ISRG", "인튜이티브 서지컬", "수술 로봇", "HC"),
-    ("NEE", "넥스트에라 에너지", "전기·재생에너지", "UT"),
+# ------------------------------------------------------------------ 대상 종목
+US = [
+    ("AAPL", "애플", "아이폰·맥"), ("MSFT", "마이크로소프트", "윈도우·클라우드"), ("NVDA", "엔비디아", "AI용 칩"),
+    ("AMZN", "아마존", "온라인 쇼핑·클라우드"), ("GOOGL", "알파벳(구글)", "검색·유튜브"),
+    ("META", "메타", "페이스북·인스타그램"), ("AVGO", "브로드컴", "통신·네트워크 칩"), ("TSLA", "테슬라", "전기차"),
+    ("BRK-B", "버크셔 해서웨이", "워런 버핏의 지주회사"), ("JPM", "JP모건", "미국 최대 은행"),
+    ("LLY", "일라이 릴리", "비만·당뇨 치료제"), ("V", "비자", "카드 결제망"), ("WMT", "월마트", "대형 할인마트"),
+    ("XOM", "엑슨모빌", "석유·가스"), ("UNH", "유나이티드헬스", "건강보험"), ("MA", "마스터카드", "카드 결제망"),
+    ("ORCL", "오라클", "데이터베이스·클라우드"), ("COST", "코스트코", "창고형 마트"), ("HD", "홈디포", "집수리 용품점"),
+    ("PG", "P&G", "생활용품"), ("JNJ", "존슨앤드존슨", "의약품·의료기기"), ("NFLX", "넷플릭스", "영상 스트리밍"),
+    ("BAC", "뱅크오브아메리카", "대형 은행"), ("ABBV", "애브비", "면역질환 치료제"),
+    ("CRM", "세일즈포스", "기업용 소프트웨어"), ("KO", "코카콜라", "음료"), ("CVX", "셰브론", "석유·가스"),
+    ("MRK", "머크", "의약품·백신"), ("AMD", "AMD", "컴퓨터·서버용 칩"), ("PEP", "펩시코", "음료·과자"),
+    ("CSCO", "시스코", "네트워크 장비"), ("TMO", "써모피셔", "연구 장비"), ("ADBE", "어도비", "포토샵·PDF"),
+    ("WFC", "웰스파고", "대형 은행"), ("MCD", "맥도날드", "햄버거"), ("ACN", "액센츄어", "IT 컨설팅"),
+    ("LIN", "린데", "산업용 가스"), ("IBM", "IBM", "기업용 IT"), ("ABT", "애보트", "진단 기기"),
+    ("GE", "GE 에어로스페이스", "항공기 엔진"), ("DIS", "디즈니", "영화·테마파크"), ("QCOM", "퀄컴", "스마트폰 칩"),
+    ("CAT", "캐터필러", "건설 장비"), ("TXN", "텍사스 인스트루먼트", "전자기기용 칩"),
+    ("INTU", "인튜이트", "회계 소프트웨어"), ("AMGN", "암젠", "바이오 의약품"), ("PM", "필립모리스", "담배"),
+    ("GS", "골드만삭스", "투자은행"), ("ISRG", "인튜이티브 서지컬", "수술 로봇"), ("NEE", "넥스트에라 에너지", "전기"),
 ]
-INFO = {t: {"name": n, "intro": i, "cls": c} for t, n, i, c in CHARS}
-ALL_TICKERS = [c[0] for c in CHARS]
-K = 10  # 닮은꼴 몇 명을 볼지
-TOPN = 10  # 유망주 명단 인원
+KR = [
+    ("005930.KS", "삼성전자", "메모리·스마트폰"), ("000660.KS", "SK하이닉스", "메모리 반도체"),
+    ("373220.KS", "LG에너지솔루션", "배터리"), ("207940.KS", "삼성바이오로직스", "바이오 위탁생산"),
+    ("005380.KS", "현대차", "자동차"), ("000270.KS", "기아", "자동차"), ("068270.KS", "셀트리온", "바이오 의약품"),
+    ("035420.KS", "NAVER", "검색·쇼핑"), ("105560.KS", "KB금융", "은행"), ("055550.KS", "신한지주", "은행"),
+    ("005490.KS", "POSCO홀딩스", "철강·소재"), ("012330.KS", "현대모비스", "자동차 부품"),
+    ("035720.KS", "카카오", "메신저·플랫폼"), ("051910.KS", "LG화학", "화학·소재"), ("006400.KS", "삼성SDI", "배터리"),
+    ("028260.KS", "삼성물산", "건설·상사"), ("012450.KS", "한화에어로스페이스", "방산·항공 엔진"),
+    ("329180.KS", "HD현대중공업", "조선"), ("034020.KS", "두산에너빌리티", "발전 설비"),
+    ("032830.KS", "삼성생명", "보험"),
+]
+INFO = {t: {"name": n, "intro": i, "kr": t.endswith(".KS")} for t, n, i in US + KR}
+INDEX = {"us": "^GSPC", "kr": "^KS11"}
+INDEX_NAME = {"us": "S&P500", "kr": "코스피"}
+ALL = [t for t, _, _ in US + KR]
+PERIODS = {"1주": {"days": 5, "offset": pd.DateOffset(weeks=1)}, "1개월": {"days": 21, "offset": pd.DateOffset(months=1)}}
 
 
-
-def label(t: str) -> str:
-    return f"{INFO[t]['name']} ({t})"
-
-
-def cls_name(t: str) -> str:
-    return CLASSES[INFO[t]["cls"]][0]
-
-
-def class_guide():
-    with st.expander("클래스는 왜 나뉘었나요?"):
-        st.markdown(
-            "클래스는 캐릭터가 **어떤 일을 하는지**로 나눈 거예요. 같은 일을 하는 캐릭터들은 같은 바람을 맞아서 "
-            "함께 크거나 함께 주춤하는 일이 많아요. 그래서 클래스를 보면 이 캐릭터가 혼자 잘 큰 건지, "
-            "클래스 전체가 잘 큰 건지 구분할 수 있어요."
-        )
-        used = sorted({INFO[t]["cls"] for t in ALL_TICKERS}, key=list(CLASSES).index)
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "클래스": CLASSES[c][0],
-                        "하는 일": CLASSES[c][1],
-                        "설명": CLASSES[c][2],
-                        "인원": sum(INFO[t]["cls"] == c for t in ALL_TICKERS),
-                    }
-                    for c in used
-                ]
-            ),
-            hide_index=True,
-            width="stretch",
-        )
+def mkt(t: str) -> str:
+    return "kr" if INFO[t]["kr"] else "us"
 
 
 # ------------------------------------------------------------------ 데이터
-@st.cache_data(ttl=60 * 60 * 12, show_spinner="기록 불러오는 중... (처음엔 30초쯤 걸려요)")
+@st.cache_data(ttl=60 * 60 * 6, show_spinner="기록 불러오는 중... (처음엔 30초쯤 걸려요)")
 def load_real() -> pd.DataFrame:
     import yfinance as yf
 
-    px = yf.download(ALL_TICKERS, period="10y", auto_adjust=True, progress=False, threads=True)["Close"]
-    px = px.dropna(axis=1, how="all").ffill().dropna(how="all")
-    px = px[[t for t in ALL_TICKERS if t in px.columns]]
+    px = yf.download(ALL + list(INDEX.values()), period="10y", auto_adjust=True, progress=False, threads=True)["Close"]
+    px = px.dropna(axis=1, how="all").dropna(how="all")
     if px.shape[1] < 40 or len(px) < 500:
         raise RuntimeError("받아온 기록이 너무 적어요.")
     return px
@@ -166,119 +184,179 @@ def load_real() -> pd.DataFrame:
 def load_demo() -> pd.DataFrame:
     rng = np.random.default_rng(7)
     days = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=252 * 10)
-    n = len(ALL_TICKERS)
-    drift = rng.normal(0.0004, 0.0003, n)
-    vol = rng.uniform(0.01, 0.025, n)
-    market = rng.normal(0, 0.007, len(days))[:, None]
-    r = drift + market + rng.normal(0, 1, (len(days), n)) * vol
-    return pd.DataFrame(100 * np.exp(np.cumsum(r, axis=0)), index=days, columns=ALL_TICKERS)
+    cols = ALL + list(INDEX.values())
+    n = len(cols)
+    market = rng.normal(0.0003, 0.009, len(days))[:, None]
+    r = rng.normal(0.0002, 0.0003, n) + market * rng.uniform(0.6, 1.4, n) + rng.normal(0, 1, (len(days), n)) * rng.uniform(0.008, 0.02, n)
+    return pd.DataFrame(100 * np.exp(np.cumsum(r, axis=0)), index=days, columns=cols)
 
 
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def load_prices():
+    try:
+        return load_real(), False
+    except Exception:  # noqa: BLE001
+        return load_demo(), True
 
-# ------------------------------------------------------------------ 닮은꼴 엔진
-# 세 가지 '기간'을 같은 방법으로 계산한다.
-#   다음 주   : 주 단위 기록, 1년 = 52주, 1주 뒤를 예측
-#   1·2개월 뒤 : 달 단위 기록, 1년 = 12달, 1·2달 뒤를 예측
-PERIODS = {
-    "다음 주": {"freq": "W-FRI", "win": 52, "h": 1, "unit": "주", "offset": pd.DateOffset(weeks=1)},
-    "1개월 뒤": {"freq": "ME", "win": 12, "h": 1, "unit": "달", "offset": pd.DateOffset(months=1)},
-    "2개월 뒤": {"freq": "ME", "win": 12, "h": 2, "unit": "달", "offset": pd.DateOffset(months=2)},
+
+prices, demo = load_prices()
+AVAIL = [t for t in ALL if t in prices.columns]
+
+
+def series(t: str) -> pd.Series:
+    return prices[t].dropna()
+
+
+# ------------------------------------------------------------------ 지표
+# 각 지표: (키, 이름, 설명 함수). 값은 그날까지의 기록만으로 계산한다.
+FEATS = ["r1m", "r3m", "mom", "ma200", "rsi", "dd", "vol", "m1m", "mma200"]
+FEAT_NAME = {
+    "r1m": "1개월 수익률", "r3m": "3개월 수익률", "mom": "1년 모멘텀", "ma200": "200일 이동평균선",
+    "rsi": "RSI(과열·침체)", "dd": "52주 고점 대비", "vol": "변동성", "m1m": "지수 1개월 수익률",
+    "mma200": "지수 200일선",
 }
 
 
-@st.cache_data(show_spinner="닮은꼴 계산 준비 중...")
-def build_engine(px: pd.DataFrame, freq: str, win: int, horizons: tuple):
-    """기간마다 '평균(중앙값) 대비 성장'을 만들고, 모든 캐릭터의 모든 1년 구간을 미리 잘라 둔다."""
-    bars = px.resample(freq).last()
-    ret = bars.pct_change()
-    ex = ret.sub(ret.median(axis=1), axis=0)  # 0보다 크면 그 기간에 평균보다 잘 큼
-    R = ex.to_numpy()
-    T, N = R.shape
-    W = np.full((T, N, win), np.nan)  # W[e, j] = 캐릭터 j의 e시점까지 1년 누적 곡선
-    for e in range(win, T):
-        W[e] = np.cumsum(R[e - win + 1 : e + 1], axis=0).T
-    partial = bool(px.index[-1] + pd.offsets.BDay(1) <= bars.index[-1])  # 마지막 기간이 아직 진행 중
-    F = {}
-    for h in horizons:
-        f = np.full((T, N), np.nan)
-        for s in range(1, h + 1):
-            f[: T - h] = np.nan_to_num(f[: T - h]) + R[s : T - h + s]
-        if partial:  # 아직 안 끝난 기간은 '정답'으로 쓰지 않는다
-            f[max(T - 1 - h, 0) : T - 1] = np.nan
-        F[h] = f
-    return bars.index, R, W, F, partial
+def rsi(s: pd.Series, n: int = 14) -> pd.Series:
+    d = s.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+    return 100 - 100 / (1 + up / dn.replace(0, np.nan))
 
 
-def analogs_all(W, F, t: int, h: int, k: int = K):
-    """t시점 모든 캐릭터에 대해, 1년 곡선이 가장 닮은 '다른 캐릭터'의 과거 1년 구간을 캐릭터당 하나씩 k개 찾는다.
-    그 구간 뒤 h기간의 결과가 t시점에 이미 알려져 있어야 한다 (미래를 훔쳐보지 않기).
-    돌려주는 값: 캐릭터 i -> [(구간 끝 시점, 닮은꼴 캐릭터, 거리, 그다음 h기간 평균 대비 성장), ...]"""
-    T, N, L = W.shape
-    last_e = t - h
-    out = {i: [] for i in range(N)}
-    if last_e < L:
-        return out
-    C = W[L : last_e + 1]
-    E = C.shape[0]
-    Cf = C.reshape(E * N, L)
-    valid = ~np.isnan(Cf).any(axis=1) & ~np.isnan(F[L : last_e + 1].reshape(-1))
-    Q = W[t]
-    qvalid = ~np.isnan(Q).any(axis=1)
-    C0 = np.where(valid[:, None], Cf, 0.0)
-    Q0 = np.nan_to_num(Q)
-    D2 = (C0**2).sum(1)[:, None] + (Q0**2).sum(1)[None, :] - 2 * C0 @ Q0.T  # (E*N, N)
-    D2[~valid] = np.inf
-    D2 = D2.reshape(E, N, N)  # [구간 끝, 닮은꼴 캐릭터, 기준 캐릭터]
-    D2[:, np.arange(N), np.arange(N)] = np.inf  # 자기 자신은 제외
-    be = D2.argmin(axis=0)
-    bd = np.take_along_axis(D2, be[None], axis=0)[0]
-    order = np.argsort(bd, axis=0)[:k]
-    for i in range(N):
-        if not qvalid[i]:
-            continue
-        for j in order[:, i]:
-            if np.isinf(bd[j, i]):
-                break
-            e = int(be[j, i]) + L
-            out[i].append((e, int(j), float(np.sqrt(max(bd[j, i], 0))), float(F[e, j])))
+def feats_frame(s: pd.Series, m: pd.Series) -> pd.DataFrame:
+    m = m.reindex(s.index).ffill()
+    f = pd.DataFrame(index=s.index)
+    f["r1m"] = s.pct_change(21)
+    f["r3m"] = s.pct_change(63)
+    f["mom"] = s.shift(21).pct_change(231)
+    f["ma200"] = s / s.rolling(200).mean() - 1
+    f["rsi"] = rsi(s)
+    f["dd"] = s / s.rolling(252).max() - 1
+    f["vol"] = s.pct_change().rolling(20).std() * np.sqrt(252)
+    f["m1m"] = m.pct_change(21)
+    f["mma200"] = m / m.rolling(200).mean() - 1
+    return f
+
+
+@st.cache_data(show_spinner="지난 10년 기록으로 예측 방법을 맞추는 중...")
+def fit_model(px: pd.DataFrame, market: str, days: int, until: str):
+    """그 시장 종목들의 지난 기록(until 이전에 결과가 나온 것만)으로 '오를 확률' 로지스틱 회귀를 맞춘다."""
+    cut = pd.Timestamp(until)
+    m = px[INDEX[market]].dropna()
+    X, y = [], []
+    for t in [t for t in AVAIL if (mkt(t) == market)]:
+        s = px[t].dropna()
+        f = feats_frame(s, m)
+        fut = s.shift(-days) / s - 1
+        d = f.assign(y=(fut > 0).astype(float), fut=fut).dropna()
+        d = d[d.index <= cut - pd.tseries.offsets.BDay(days)].iloc[::5]  # 주 1번 간격으로 표본
+        X.append(d[FEATS].to_numpy())
+        y.append(d["y"].to_numpy())
+    X, y = np.vstack(X), np.concatenate(y)
+    mu, sd = X.mean(0), X.std(0) + 1e-9
+    Z = np.column_stack([np.ones(len(X)), (X - mu) / sd])
+    w = np.zeros(Z.shape[1])
+    lam = 2.0  # 과하게 맞추지 않도록 살짝 눌러 준다
+    for _ in range(25):  # 뉴턴법
+        p = 1 / (1 + np.exp(-Z @ w))
+        g = Z.T @ (p - y) + lam * np.r_[0, w[1:]]
+        H = (Z * (p * (1 - p))[:, None]).T @ Z + lam * np.diag(np.r_[0, np.ones(len(w) - 1)])
+        w -= np.linalg.solve(H, g)
+    return {"w": w.tolist(), "mu": mu.tolist(), "sd": sd.tolist(), "base": float(y.mean()), "n": int(len(y))}
+
+
+def predict(t: str, period: str, day=None):
+    """종목 t의 day(기본: 최신) 기준 지표와 '오를 확률'."""
+    days = PERIODS[period]["days"]
+    s = series(t)
+    m = prices[INDEX[mkt(t)]].dropna()
+    f = feats_frame(s, m)
+    if day is not None:
+        f = f.loc[: pd.Timestamp(day)]
+    row = f.iloc[-1]
+    model = fit_model(prices, mkt(t), days, str(prices.index[-1].date()))
+    w, mu, sd = np.array(model["w"]), np.array(model["mu"]), np.array(model["sd"])
+    x = row[FEATS].to_numpy(dtype=float)
+    z = (x - mu) / sd
+    contrib = w[1:] * z
+    prob = float(1 / (1 + np.exp(-(w[0] + contrib.sum())))) if np.isfinite(z).all() else model["base"]
+    snap = {k: (None if not np.isfinite(v) else round(float(v), 4)) for k, v in zip(FEATS, x)}
+    dirs = {k: (0 if not np.isfinite(c) or abs(c) < 0.02 else int(np.sign(c))) for k, c in zip(FEATS, contrib)}
+    return {"prob": prob, "base": model["base"], "snap": snap, "dirs": dirs, "day": f.index[-1]}
+
+
+def pct(x: float, plus=True) -> str:
+    return f"{x * 100:+.1f}%".replace("-0.0%", "0.0%") if plus else f"{x * 100:.0f}%"
+
+
+def advice(t: str, p: dict) -> list:
+    v = p["snap"]
+    out = []
+    if v["r3m"] is not None and v["ma200"] is not None:
+        good = v["ma200"] > 0
+        out.append(("trending_up" if good else "trending_down",
+                    f"3개월 수익률 {pct(v['r3m'])}, 주가가 200일 이동평균선보다 {'위' if good else '아래'}에 있어요. "
+                    + ("상승 추세예요." if good and v["r3m"] > 0 else "하락 추세예요." if not good else "장기 추세는 괜찮지만 최근은 주춤해요.")))
+    if v["rsi"] is not None:
+        r = v["rsi"]
+        if r >= 70:
+            msg = f"RSI {r:.0f}, 과매수 구간이에요. 단기 조정이 올 수 있어요."
+        elif r <= 30:
+            msg = f"RSI {r:.0f}, 과매도 구간이에요. 반등이 나올 수 있어요."
+        else:
+            msg = f"RSI {r:.0f}, 과열도 침체도 아닌 보통 구간이에요."
+        dd = v["dd"]
+        if dd is not None:
+            msg += f" 52주 고점보다 {abs(dd) * 100:.0f}% 아래예요." if dd < -0.02 else " 52주 고점 근처예요."
+        out.append(("speed", msg))
+    if v["m1m"] is not None and v["mma200"] is not None:
+        good = v["mma200"] > 0
+        out.append(("public", f"{INDEX_NAME[mkt(t)]} 지수는 1개월 {pct(v['m1m'])}, 시장 분위기는 "
+                    + ("좋아요." if good and v["m1m"] > 0 else "엇갈려요." if good or v["m1m"] > 0 else "약세예요.")))
     return out
 
 
-def scores_at(R, W, F, t: int, h: int) -> pd.DataFrame:
-    L = W.shape[2]
-    an = analogs_all(W, F, t, h)
-    prob = np.array([np.mean([a[3] > 0 for a in an[i]]) if an[i] else np.nan for i in range(R.shape[1])])
-    mom = np.sum(R[t - L + 1 : t], axis=0)  # 지난 1년(마지막 한 칸 제외) 동안 평균보다 얼마나 잘 컸나
-    rev = -R[t]  # 바로 직전에 반짝 오른 캐릭터는 감점
-    df = pd.DataFrame({"닮은꼴": prob, "기세": mom, "반등주의": rev})
-    rk = df.rank(pct=True)
-    df["종합"] = 0.5 * rk["닮은꼴"] + 0.3 * rk["기세"] + 0.2 * rk["반등주의"]
-    return df
+@st.cache_data(ttl=60 * 60 * 24, show_spinner=False)
+def earnings_dates(t: str) -> pd.DataFrame:
+    try:
+        import yfinance as yf
+
+        e = yf.Ticker(t).get_earnings_dates(limit=16)
+        if e is None or e.empty:
+            return pd.DataFrame()
+        e = e.reset_index()
+        e.columns = [str(c) for c in e.columns]
+        e["date"] = pd.to_datetime(e.iloc[:, 0]).dt.tz_localize(None).dt.normalize()
+        return e
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
 
 
-@st.cache_data(show_spinner="과거에 같은 방법을 돌려 보는 중... (하루에 한 번만 오래 걸려요)")
-def run_history(px: pd.DataFrame, period: str):
-    """과거 매 시점마다 그때 기록만으로 명단을 뽑고, 실제 결과와 맞춰 본다."""
-    p = PERIODS[period]
-    idx, R, W, F, _ = build_engine(px, p["freq"], p["win"], (p["h"],))
-    f = F[p["h"]]
-    T = len(idx)
-    start = p["win"] * 2 if p["freq"] == "ME" else max(p["win"] * 2, T - 156)  # 주 단위는 최근 3년만
-    scores, rows = {}, []
-    for t in range(start, T):
-        s = scores_at(R, W, f, t, p["h"])
-        scores[t] = s
-        row = {"시점": idx[t]}
-        for col in ["닮은꼴", "기세", "반등주의", "종합"]:
-            top = s[col].nlargest(TOPN).index
-            row[col] = np.nan if np.isnan(f[t, top]).any() else float(np.mean(f[t, top] > 0))
-        rows.append(row)
-    return scores, pd.DataFrame(rows).set_index("시점")
+@st.cache_data(ttl=60 * 60 * 24, show_spinner=False)
+def news(name: str, start: str, end: str, n: int = 3) -> list:
+    """그 기간의 뉴스 제목 몇 개 (구글 뉴스 검색)."""
+    q = f'"{name}" after:{start} before:{end}'
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+    try:
+        r = requests.get(url, timeout=6, headers={"User-Agent": "Mozilla/5.0"})
+        root = ET.fromstring(r.content)
+        items = []
+        for it in root.iter("item"):
+            title, link = it.findtext("title") or "", it.findtext("link") or ""
+            if title and link.startswith("https://"):
+                items.append((title, link))
+            if len(items) >= n:
+                break
+        return items
+    except Exception:  # noqa: BLE001
+        return []
 
 
-# ------------------------------------------------------------------ 구글 시트 기록 (선택)
-FC_TAB = "forecasts"
-FC_COLS = ["기록시각", "기준일", "기간", "순위", "캐릭터", "이름", "예상확률"]
+# ------------------------------------------------------------------ 기록 저장 (구글 시트, 없으면 이 기기 파일)
+TAB = "notes"
+COLS = ["번호", "기록시각", "기준일", "종목코드", "이름", "기간", "마감일", "시작값", "내예측", "앱예측", "앱확률", "보통확률", "메모", "지표"]
+LOCAL = "notes_local.csv"
 
 
 @st.cache_resource(show_spinner=False)
@@ -286,8 +364,6 @@ def get_ws():
     try:
         url = st.secrets["SHEET_URL"]
         if "gcp_service_account_json" in st.secrets:
-            import json
-
             creds = json.loads(st.secrets["gcp_service_account_json"])
         else:
             creds = dict(st.secrets["gcp_service_account"])
@@ -297,491 +373,237 @@ def get_ws():
 
     sh = gspread.service_account_from_dict(creds).open_by_url(url)
     try:
-        ws = sh.worksheet(FC_TAB)
+        ws = sh.worksheet(TAB)
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(FC_TAB, rows=3000, cols=len(FC_COLS))
-    if ws.row_values(1) != FC_COLS:
-        ws.update([FC_COLS], "A1")
+        ws = sh.add_worksheet(TAB, rows=2000, cols=len(COLS))
+    if ws.row_values(1) != COLS:
+        ws.update([COLS], "A1")
     return ws
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_forecasts() -> pd.DataFrame:
+@st.cache_data(ttl=120, show_spinner=False)
+def load_notes() -> pd.DataFrame:
     try:
         ws = get_ws()
-        if ws is None:
-            return pd.DataFrame(columns=FC_COLS)
-        return pd.DataFrame(ws.get_all_records())
     except Exception:  # noqa: BLE001
-        return pd.DataFrame(columns=FC_COLS)
+        ws = None
+    if ws is not None:
+        df = pd.DataFrame(ws.get_all_records())
+    else:
+        try:
+            df = pd.read_csv(LOCAL)
+        except FileNotFoundError:
+            df = pd.DataFrame(columns=COLS)
+    return df if len(df) else pd.DataFrame(columns=COLS)
 
 
-def period_key(period: str, day) -> str:
-    d = pd.Timestamp(day)
-    if period == "다음 주":
-        y, w, _ = d.isocalendar()
-        return f"{y}-W{w:02d}"
-    return d.strftime("%Y-%m")
-
-
-def log_lists(base_day: pd.Timestamp, lists: dict) -> str:
-    """이번 주(다음 주 명단) / 이번 달(1·2개월 명단)이 시트에 아직 없으면 한 번만 기록한다."""
+def save_note(row: list) -> str | None:
     try:
         ws = get_ws()
     except Exception as e:  # noqa: BLE001
-        return f"시트 연결 실패: {e}"
-    if ws is None:
-        return "시트가 연결되지 않아 명단을 기록하지 않았어요."
-    recs = load_forecasts()
-    have = set()
-    if len(recs):
-        have = {(str(r["기간"]), period_key(str(r["기간"]), r["기준일"])) for _, r in recs.iterrows()}
-    now = pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d %H:%M")
-    rows, added = [], []
-    for period, items in lists.items():
-        if (period, period_key(period, base_day)) in have:
-            continue
-        added.append(period)
-        for rank, (tk, prob) in enumerate(items, 1):
-            rows.append([now, base_day.strftime("%Y-%m-%d"), period, rank, tk, INFO[tk]["name"], round(prob, 2)])
-    if not rows:
-        return "📝 이번 명단은 이미 시트에 기록돼 있어요."
+        return f"저장하지 못했어요: {e}"
+    if ws is not None:
+        try:
+            ws.append_row(row, value_input_option="RAW")
+        except Exception as e:  # noqa: BLE001
+            return f"저장하지 못했어요: {e}"
+    else:
+        df = load_notes()
+        pd.concat([df, pd.DataFrame([row], columns=COLS)]).to_csv(LOCAL, index=False)
+    load_notes.clear()
+    return None
+
+
+# ------------------------------------------------------------------ 채점
+def close_on(t: str, day) -> tuple:
+    s = series(t).loc[: pd.Timestamp(day)]
+    return (s.index[-1], float(s.iloc[-1])) if len(s) else (None, np.nan)
+
+
+def grade(r: pd.Series) -> dict:
+    t, start, due = r["종목코드"], pd.Timestamp(r["기준일"]), pd.Timestamp(r["마감일"])
+    last = series(t).index[-1]
+    s0 = float(r["시작값"])
+    d1, s1 = close_on(t, min(due, last))
+    chg = s1 / s0 - 1
+    out = {"done": due <= last, "chg": chg, "now_day": d1, "left": max((due - last).days, 0)}
+    if out["done"]:
+        actual = "오름" if chg > 0 else "내림"
+        idx = INDEX[mkt(t)]
+        m0, m1 = close_on(idx, start)[1], close_on(idx, due)[1]
+        out.update(actual=actual, mine=r["내예측"] == actual, app=r["앱예측"] == actual, mchg=m1 / m0 - 1)
+    return out
+
+
+def why(r: pd.Series, g: dict) -> list:
+    """왜 맞았나/틀렸나: 시장 vs 종목, 지표 성적표, 결정적인 날과 뉴스."""
+    t = r["종목코드"]
+    name = INFO[t]["name"]
+    lines = []
+    # 1) 시장 vs 종목
+    own = g["chg"] - g["mchg"]
+    if abs(g["chg"]) < 0.005:
+        lines.append(f"거의 그대로였어요({pct(g['chg'])}). 방향을 맞히기 어려운 기간이었어요.")
+    elif np.sign(own) == np.sign(g["chg"]) and abs(own) > abs(g["mchg"]):
+        lines.append(f"{INDEX_NAME[mkt(t)]} 지수 {pct(g['mchg'])}, {name} {pct(g['chg'])}. 시장보다 <b>종목 자체의 힘</b>이 컸어요.")
+    else:
+        lines.append(f"{INDEX_NAME[mkt(t)]} 지수 {pct(g['mchg'])}, {name} {pct(g['chg'])}. 대부분 <b>시장(지수) 흐름</b>을 따라갔어요.")
+    # 2) 지표 성적표
     try:
-        ws.append_rows(rows, value_input_option="USER_ENTERED")
-        load_forecasts.clear()
-        return f"📝 {', '.join(added)} 명단을 시트에 새로 기록했어요. 기간이 지나면 📝 성적표 탭에서 자동으로 채점돼요."
-    except Exception as e:  # noqa: BLE001
-        return f"시트 기록 실패: {e}"
-
-
-def realized(px: pd.DataFrame, start, offset):
-    """기준일부터 offset 뒤까지 각 캐릭터가 평균(중앙값)보다 얼마나 잘 컸는지. 아직 안 지났으면 None."""
-    s = pd.Timestamp(start)
-    end = s + offset
-    if end > px.index[-1]:
-        return None
-    r = px.loc[:end].iloc[-1] / px.loc[:s].iloc[-1] - 1
-    return r - r.median()
-
-
-# ------------------------------------------------------------------ 데이터 준비
-@st.cache_data(ttl=60 * 60, show_spinner=False)
-def load_prices():
-    """실제 기록을 못 받으면 연습용 데이터로 대신한다 (실패도 1시간 기억해서 매번 기다리지 않게)."""
-    try:
-        return load_real(), False
+        dirs = json.loads(r["지표"]).get("dirs", {})
     except Exception:  # noqa: BLE001
-        return load_demo(), True
-
-
-prices, demo = load_prices()
-
-TICKERS = list(prices.columns)
-base_day = prices.index[-1]
-ENG = {}
-for name, p in PERIODS.items():
-    idx, R, W, F, partial = build_engine(prices, p["freq"], p["win"], (p["h"],))
-    now_t = len(idx) - 1
-    hist_scores, bt = run_history(prices, name)
-    now = scores_at(R, W, F[p["h"]], now_t, p["h"])
-    now.index = TICKERS
-    ENG[name] = dict(p, idx=idx, R=R, W=W, F=F[p["h"]], partial=partial, now_t=now_t, now=now, hist=hist_scores, bt=bt)
-
-
-def when(name: str, t: int) -> str:
-    e = ENG[name]
-    if t == e["now_t"] and e["partial"]:
-        return "지금"
-    d = e["idx"][t]
-    return d.strftime("%y.%m.%d") if e["freq"] != "ME" else d.strftime("%Y.%m")
-
-
-def top_list(name: str, s: pd.DataFrame | None = None) -> list:
-    s = ENG[name]["now"] if s is None else s
-    return list(s["종합"].nlargest(TOPN).index)
-
-
-def streak(name: str, tk: str) -> int:
-    """직전 시점들에 연속으로 명단에 있었던 횟수."""
-    e = ENG[name]
-    j, n = TICKERS.index(tk), 0
-    for t in range(e["now_t"] - 1, -1, -1):
-        s = e["hist"].get(t)
-        if s is None or j not in s["종합"].nlargest(TOPN).index:
-            break
-        n += 1
-    return n
-
-
-def pct_top(rank_pct: float) -> str:
-    return f"상위 {max(1, round((1 - rank_pct) * 100))}%"
+        dirs = {}
+    sign = 1 if g["actual"] == "오름" else -1
+    right = [FEAT_NAME[k] for k, d in dirs.items() if d == sign]
+    wrong = [FEAT_NAME[k] for k, d in dirs.items() if d == -sign]
+    if right or wrong:
+        lines.append(f"그때 지표 중 맞은 쪽: <b>{', '.join(right) or '없음'}</b> · 틀린 쪽: {', '.join(wrong) or '없음'}")
+    # 3) 결정적인 날
+    s = series(t)
+    seg = s.loc[pd.Timestamp(r["기준일"]): pd.Timestamp(r["마감일"])].pct_change().dropna()
+    if len(seg):
+        top = seg.abs().nlargest(2).index
+        e = earnings_dates(t)
+        for d in sorted(top):
+            txt = f"<b>{d:%m월 %d일}</b> 하루 {pct(seg[d])}"
+            if len(e) and ((e["date"] - d).abs() <= pd.Timedelta(days=2)).any():
+                hit = e.loc[(e["date"] - d).abs().idxmin()]
+                sp = hit.get("Surprise(%)")
+                txt += " · 실적 발표" + (f"(예상보다 {'좋음' if sp > 0 else '나쁨'} {sp:+.1f}%)" if pd.notna(sp) else "")
+            heads = news(name, str((d - pd.Timedelta(days=2)).date()), str((d + pd.Timedelta(days=2)).date()), 2)
+            if heads:
+                txt += "<br>" + "<br>".join(f"· <a href='{l}' target='_blank'>{h.replace('<', '&lt;')}</a>" for h, l in heads)
+            lines.append(txt)
+    return lines
 
 
 # ------------------------------------------------------------------ 화면
-st.title("📊 대시보드")
-st.caption(f"캐릭터 {len(TICKERS)}명의 성장기 · 기준일 {base_day:%Y-%m-%d}")
 if demo:
-    st.warning("실제 기록을 불러오지 못해서 무작위로 만든 연습용 데이터를 보여 주고 있어요.")
+    st.warning("실제 기록을 불러오지 못해서 무작위 연습용 데이터를 보여 주고 있어요.")
 
-with st.expander("👋 처음이세요? 이 앱은 이렇게 봐요", expanded=not st.session_state.get("seen_guide")):
-    st.session_state["seen_guide"] = True
-    st.markdown(
-        "- **캐릭터** 50명은 각자 매일 조금씩 크거나 작아져요. 그 기록이 캐릭터의 **성장기**예요.\n"
-        "- **잘 컸다** = 같은 기간에 50명 중 **가운데(평균) 캐릭터보다 더 컸다**는 뜻이에요. "
-        "모두가 같이 큰 날도 있으니, 남들보다 잘 컸는지로 봐요.\n"
-        "- 앱은 **지금 1년 흐름과 닮았던 다른 캐릭터들의 옛날 모습**을 찾아서, 그 친구들이 그다음에 잘 컸는지 봐요. "
-        "닮은꼴이 대부분 잘 컸다면 이 캐릭터도 잘 클 가능성이 있다고 보고 **유망주**로 뽑아요.\n"
-        "- 📝 **성적표**에서 예전에 뽑은 유망주가 진짜로 잘 컸는지 확인할 수 있어요. 맞힌 비율이 50%면 동전 던지기와 같아요.\n"
-        "- ⏳ **타임머신**에서는 과거의 어느 날 유망주들에게 돈을 맡겼다면 지금 얼마가 됐을지 계산해 볼 수 있어요.\n\n"
-        "**보는 순서:** 🌱 유망주에서 명단 보기 → 📖 성장기에서 궁금한 캐릭터 자세히 보기 → 📝 성적표에서 예측이 맞았는지 확인 → ⏳ 타임머신으로 돈으로 환산해 보기"
-    )
+tab1, tab2, tab3 = st.tabs([":material/edit_note: 예측하기", ":material/fact_check: 결과 확인", ":material/insights: 내 성적"])
 
-tab1, tab2, tab3, tab4 = st.tabs(["🌱 유망주", "📖 성장기", "📝 성적표", "⏳ 타임머신"])
-
-
-def card(name: str, rank: int, tk: str):
-    e = ENG[name]
-    s = e["now"]
-    prob = s.loc[tk, "닮은꼴"]
-    st_n = streak(name, tk)
-    badge = f" · ⭐ {st_n + 1}번 연속 명단" if st_n >= 1 else ""
-    reasons = []
-    if not np.isnan(prob):
-        reasons.append(f"닮은꼴 {K}명 중 **{round(prob * K)}명**이 그다음 {e['h']}{e['unit']} 동안 잘 컸어요")
-    reasons.append(f"1년 기세 {pct_top(s['기세'].rank(pct=True)[tk])}")
-    if s["반등주의"].rank(pct=True)[tk] < 0.3:
-        reasons.append("다만 직전에 갑자기 많이 올라서 살짝 감점")
-    with st.container(border=True):
-        st.markdown(f"**{rank}. {label(tk)}**{badge}  \n{cls_name(tk)} · {INFO[tk]['intro']}")
-        st.caption(" · ".join(reasons))
-
-
-# ------------------------------------------------------------------ 탭1 유망주
 with tab1:
-    period = st.radio("언제를 볼까요?", list(PERIODS), index=1, horizontal=True, key="pick_period")
-    e = ENG[period]
-    st.subheader(f"🌱 {period} 잘 클 것 같은 캐릭터 {TOPN}명")
-    st.caption(
-        "점수 = 🔮 닮은꼴들이 그다음에 잘 컸는지(절반) + 💪 지난 1년 꾸준히 잘 컸는지(30%) + "
-        "🔁 직전에 반짝 오르지 않았는지(20%)"
+    page_header("예측하기", "오늘", "edit_note")
+    names = {f"{INFO[t]['name']} · {INFO[t]['intro']}": t for t in AVAIL}
+    default = next((k for k, v in names.items() if v == "000660.KS"), list(names)[0])
+    pick = st.selectbox("종목", list(names), index=list(names).index(default), label_visibility="collapsed")
+    t = names[pick]
+    period = st.segmented_control("기간", list(PERIODS), default="1개월", label_visibility="collapsed", width="stretch") or "1개월"
+    p = predict(t, period)
+
+    s = series(t).iloc[-252:]
+    df = s.rename("주가").reset_index()
+    df.columns = ["날짜", "주가"]
+    ch = (
+        alt.Chart(df)
+        .mark_line(color=T["accent"], strokeWidth=2.2)
+        .encode(x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%y.%m", grid=False)),
+                y=alt.Y("주가:Q", title=None, scale=alt.Scale(zero=False)),
+                tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), alt.Tooltip("주가:Q", format=",.0f")])
+        .properties(height=210)
+        .configure_view(strokeWidth=0)
     )
-    for rank, tk in enumerate(top_list(period), 1):
-        card(period, rank, tk)
-    hit = e["bt"]["종합"].mean()
-    st.info(
-        f"참고로 과거에 같은 방법으로 뽑은 {period} 유망주는 평균 **{hit:.0%}**가 실제로 잘 컸어요 "
-        f"(50%면 동전 던지기). 자세한 건 📝 성적표 탭에서 볼 수 있어요."
-    )
-    st.caption("궁금한 캐릭터는 📖 성장기 탭에서 골라 자세히 보세요.")
-    class_guide()
-    if not demo:
-        st.caption(
-            log_lists(
-                base_day,
-                {n: [(tk, float(ENG[n]["now"].loc[tk, "닮은꼴"])) for tk in top_list(n)] for n in PERIODS},
-            )
-        )
+    st.altair_chart(ch, width="stretch")
 
-# ------------------------------------------------------------------ 탭2 성장기
-with tab2:
-    order = sorted(TICKERS, key=lambda t: INFO[t]["name"])
-    first = top_list("1개월 뒤")[0]
-    tk = st.selectbox("캐릭터 고르기", order, index=order.index(first), format_func=label)
-    i = TICKERS.index(tk)
-    em = ENG["1개월 뒤"]
-
-    last_year = prices[tk].iloc[-252:]
-    year_growth = last_year.iloc[-1] / last_year.iloc[0] - 1
-    trend_all = prices.iloc[-1] / prices.iloc[-252] - 1
-    vol_all = prices.resample("ME").last().pct_change().iloc[-12:].std()
-    hi_vol = vol_all[tk] > vol_all.median()
-    if trend_all[tk] > trend_all.median():
-        persona = "🔥 폭주형 · 크게 흔들리면서 크게 컸어요" if hi_vol else "🐢 꾸준형 · 조용히 착실하게 컸어요"
-    else:
-        persona = "🎢 롤러코스터형 · 많이 흔들렸고 아직 주춤해요" if hi_vol else "😴 잠꾸러기형 · 조용히 쉬는 중이에요"
-    total_growth = prices.iloc[-1] / prices.bfill().iloc[0] - 1
-    lv = int(1 + 98 * total_growth.rank(pct=True)[tk])
-    window = prices.iloc[-252:]
-    mdd_all = (window / window.cummax() - 1).min()
-
-    st.markdown(f"## {label(tk)}")
-    st.markdown(f"{cls_name(tk)} · {INFO[tk]['intro']}  \n**Lv.{lv}** · {persona}")
-    st.caption("레벨 = 10년 동안 얼마나 컸는지를 50명 안에서 줄 세운 값 (Lv.1~99). 성격 = 최근 1년 성장과 흔들림으로 정해요.")
-
-    c1, c2 = st.columns(2)
-    c1.metric("🌱 1년 성장", f"{year_growth:+.0%}", f"50명 가운데값 {trend_all.median():+.0%}", delta_color="off")
-    c2.metric("💪 기세", pct_top(em["now"]["기세"].rank(pct=True)[tk]), help="지난 1년 동안 평균보다 얼마나 꾸준히 잘 컸는지 (50명 중 순위)")
-    c3, c4 = st.columns(2)
-    c3.metric("🛡️ 안정감", pct_top(1 - vol_all.rank(pct=True)[tk]), help="1년 동안 덜 흔들릴수록 높아요")
-    c4.metric("❤️ 넘어진 폭", f"{mdd_all[tk]:.0%}", f"50명 가운데값 {mdd_all.median():.0%}", delta_color="off",
-              help="1년 중 가장 높았던 때에서 가장 많이 떨어졌던 폭. 작을수록 튼튼해요")
-
-    st.markdown("#### 📈 최근 1년 성장 곡선")
-    st.line_chart((last_year / last_year.iloc[0] * 100).rename("1년 전 = 100"), height=220)
-    st.caption("1년 전 크기를 100으로 놓고 그린 선이에요. 120이면 1년 동안 20% 컸다는 뜻이에요.")
-
-    st.markdown("#### 📅 달마다 어땠나")
-    R1 = em["R"]
-    T1 = len(em["idx"])
-    ex_row = R1[-12:, i]
-    m_ret = prices[tk].resample("ME").last().pct_change().iloc[-12:].to_numpy()
-
-    def chapter(x):
-        return "🚀 급성장" if x > 0.05 else "🌱 성장" if x > 0 else "🌧️ 주춤" if x > -0.05 else "⛈️ 시련"
-
-    tbl = pd.DataFrame(
-        {
-            "달": [when("1개월 뒤", T1 - 12 + k) for k in range(12)],
-            "자기 성장": m_ret,
-            "가운데값보다": ex_row,
-            "그달 이야기": [chapter(x) for x in ex_row],
-        }
-    ).iloc[::-1]
-    st.dataframe(tbl.style.format({"자기 성장": "{:+.1%}", "가운데값보다": "{:+.1%}"}), hide_index=True, width="stretch")
-    st.caption("'가운데값보다'가 +면 그달에 50명 중 가운데 캐릭터보다 더 컸다는 뜻이에요.")
-
-    st.markdown("#### 🔮 닮은꼴로 보는 앞날")
-    hp = st.radio("언제를 볼까요?", list(PERIODS), index=1, horizontal=True, key="analog_period")
-    e = ENG[hp]
-    an = analogs_all(e["W"], e["F"], e["now_t"], e["h"])[i]
-    if not an:
-        st.info("닮은꼴을 찾을 만큼 기록이 충분하지 않아요.")
-    else:
-        wins = sum(a[3] > 0 for a in an)
-        st.markdown(
-            f"지금 **{INFO[tk]['name']}**의 1년 흐름과 가장 닮았던 **다른 캐릭터 {len(an)}명의 옛날 1년**을 찾았어요. "
-            f"그중 **{wins}명**이 그다음 {e['h']}{e['unit']} 동안 잘 컸어요."
-        )
-        verdict = "잘 클 가능성이 높은 편" if wins >= 7 else "잘 클 가능성이 조금 높은 편" if wins >= 6 else "반반" if wins >= 5 else "주춤할 가능성이 있는 편"
-        st.markdown(f"➡️ 닮은꼴로 보면 **{verdict}**이에요.")
-        L, h = e["win"], e["h"]
-        chart = pd.DataFrame(index=range(-L + 1, h + 1), dtype=float)
-        chart.index.name = f"{e['unit']} (0 = 지금)"
-        chart.loc[-L + 1 : 0, f"⭐ {INFO[tk]['name']} (지금)"] = e["W"][e["now_t"], i]
-        for t_e, j, _, _ in an[:5]:
-            path = list(e["W"][t_e, j]) + list(np.cumsum(e["R"][t_e + 1 : t_e + 1 + h, j]) + e["W"][t_e, j][-1])
-            chart[f"{INFO[TICKERS[j]]['name']} ({e['idx'][t_e]:%y.%m})"] = path
-        st.line_chart(chart * 100, height=260)
-        st.caption(
-            "선 = 가운데값보다 누적으로 얼마나 더 컸는지(%). 0 왼쪽은 1년 흐름, 0 오른쪽은 닮은꼴들의 '그다음' 이야기예요. "
-            "가장 닮은 5명만 그렸어요."
-        )
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "닮은꼴": label(TICKERS[j]),
-                        "클래스": cls_name(TICKERS[j]) + (" (같은 클래스)" if INFO[TICKERS[j]]["cls"] == INFO[tk]["cls"] else ""),
-                        "닮았던 1년": f"{e['idx'][t_e - L + 1]:%Y.%m}~{e['idx'][t_e]:%Y.%m}",
-                        "그다음": f,
-                        "결과": "✅ 잘 큼" if f > 0 else "❌ 주춤",
-                    }
-                    for t_e, j, _, f in an
-                ]
-            ).style.format({"그다음": "{:+.1%}"}),
-            hide_index=True,
-            width="stretch",
-        )
-    class_guide()
-
-# ------------------------------------------------------------------ 탭3 성적표
-with tab3:
+    up = p["prob"] >= 0.5
     st.markdown(
-        "예전에 뽑았던 유망주가 **진짜로 잘 컸는지** 확인하는 곳이에요. "
-        "그때 알 수 있던 기록만으로 뽑았기 때문에, 미래를 훔쳐보지 않은 공정한 채점이에요."
-    )
-    rp = st.radio("어떤 명단을 볼까요?", list(PERIODS), index=1, horizontal=True, key="report_period")
-    e = ENG[rp]
-    bt = e["bt"]
+        f"<div class='duo'><div class='cardx big'><div class='lab'>앱 예측 · {period} 뒤</div>"
+        f"<div class='num' style='color:{T['sage'] if up else T['accent_d']}'>{'상승' if up else '하락'}</div>"
+        f"<div class='sub'>상승 확률 {pct(p['prob'], False)}</div></div>"
+        f"<div class='cardx big'><div class='lab'>평소 상승 확률</div><div class='num' style='color:{T['ink2']}'>{pct(p['base'], False)}</div>"
+        f"<div class='sub'>지난 10년, 아무 날이나 {period} 보유 시</div></div></div>", unsafe_allow_html=True)
 
-    st.markdown(f"#### 🎯 {rp} 유망주, 얼마나 맞았나")
-    m1, m2, m3 = st.columns(3)
-    m1.metric("평균 적중률", f"{bt['종합'].mean():.0%}", help="매번 뽑은 10명 중 실제로 잘 큰 비율의 평균")
-    m2.metric("최근 1년", f"{bt['종합'].dropna().iloc[-(52 if e['freq'] != 'ME' else 12):].mean():.0%}")
-    m3.metric("채점 횟수", f"{bt['종합'].notna().sum()}번")
-    st.caption("50%면 동전 던지기와 같아요. 55%만 넘어도 꽤 괜찮은 편이에요.")
+    tips = advice(t, p)
+    e = earnings_dates(t)
+    due = (p["day"] + PERIODS[period]["offset"]).normalize()
+    if len(e):
+        nxt = e[(e["date"] > p["day"]) & (e["date"] <= due)]
+        if len(nxt):
+            tips.append(("event", f"기간 안에 실적 발표가 있어요({nxt['date'].min():%m월 %d일}). 주가가 크게 움직일 수 있어요."))
+    st.markdown("<div class='cardx'>" + "".join(f"<div class='tip'>{ms(i)}<div>{m}</div></div>" for i, m in tips) + "</div>",
+                unsafe_allow_html=True)
 
-    # 지난 유망주 성적표: 날짜를 고르면 그때 명단과 실제 결과
-    done_t = [t for t in e["hist"] if not np.isnan(bt.loc[e["idx"][t], "종합"])]
-    if done_t:
-        pick = st.selectbox(
-            "📋 지난 명단 하나 골라서 보기",
-            done_t[::-1],
-            format_func=lambda t: f"{when(rp, t)} 에 뽑은 {rp} 유망주",
-        )
-        s = e["hist"][pick]
-        rows = []
-        for rank, j in enumerate(s["종합"].nlargest(TOPN).index, 1):
-            f = e["F"][pick, j]
-            rows.append({"순위": rank, "캐릭터": label(TICKERS[j]), "클래스": cls_name(TICKERS[j]), "실제 결과": f,
-                         "채점": "✅ 잘 컸어요" if f > 0 else "❌ 주춤했어요"})
-        rdf = pd.DataFrame(rows)
-        st.markdown(f"**{sum(r['실제 결과'] > 0 for r in rows)} / {TOPN}명 적중**")
-        st.dataframe(rdf.style.format({"실제 결과": "{:+.1%}"}), hide_index=True, width="stretch")
-        st.caption("'실제 결과'는 그 기간 동안 50명 가운데값보다 얼마나 더 컸는지예요.")
-
-    st.markdown("#### 📊 매번 몇 명이나 맞혔나 (최근 3년)")
-    n_recent = 36 if e["freq"] == "ME" else 156
-    recent = (bt["종합"].dropna().iloc[-n_recent:] * TOPN).round()
-    recent.index = recent.index.strftime("%y.%m.%d" if e["freq"] != "ME" else "%y.%m")
-    st.bar_chart((recent - TOPN / 2).rename("5명 기준 몇 명 더 맞혔나"), height=200)
-    st.caption("막대가 위로 가면 10명 중 5명보다 더 맞힌 거예요 (동전 던지기보다 잘함).")
-
-    with st.expander("🔬 방법별로 비교해 보기"):
-        comp = pd.DataFrame(
-            {
-                "방법": ["🔮 닮은꼴만", "💪 기세만", "🔁 반등주의만", "⭐ 셋을 합친 점수 (지금 쓰는 방법)"],
-                "평균 적중률": [bt[c].mean() for c in ["닮은꼴", "기세", "반등주의", "종합"]],
-            }
-        )
-        st.dataframe(comp.style.format({"평균 적중률": "{:.0%}"}), hide_index=True, width="stretch")
-        st.caption("어떤 방법이 이 캐릭터들에게 잘 맞았는지 보여 줘요. 나중에 비중을 바꿔 보는 재미로 이어갈 수 있어요.")
-
-    st.markdown("#### 📝 시트에 기록된 진짜 예측")
-    recs = load_forecasts()
-    if not len(recs):
-        st.caption("아직 기록이 없어요. 시트가 연결돼 있으면 매주·매달 처음 열 때 그때 명단이 자동으로 기록되고, 기간이 지나면 여기서 채점돼요.")
-    else:
-        out, cache = [], {}
-        for _, r in recs.iterrows():
-            per = str(r["기간"])
-            if per not in PERIODS:
-                continue
-            key = (str(r["기준일"]), per)
-            if key not in cache:
-                cache[key] = realized(prices, str(r["기준일"]), PERIODS[per]["offset"])
-            ex_s = cache[key]
-            tkr = str(r["캐릭터"])
-            if ex_s is None or tkr not in ex_s:
-                res = "⏳ 기다리는 중"
+    st.markdown(f"<div style='text-align:center;font-weight:800;margin:14px 0 6px'>내 생각은? <span style='color:{T['ink3']};font-weight:600'>· 마감 {due:%Y-%m-%d}</span></div>", unsafe_allow_html=True)
+    memo = st.text_input("메모", placeholder="한 줄 이유 (선택)", label_visibility="collapsed")
+    choice = None
+    with st.container(horizontal=True, key="pickrow"):
+        if st.button("▲ 상승", key="up", width="stretch"):
+            choice = "오름"
+        if st.button("▼ 하락", key="down", width="stretch"):
+            choice = "내림"
+    if choice:
+        notes = load_notes()
+        dup = notes[(notes["종목코드"] == t) & (notes["기간"] == period) & (notes["기준일"].astype(str) == str(p["day"].date()))]
+        if len(dup):
+            st.info("같은 날 같은 종목·기간 예측이 이미 있어요. 결과 확인 탭에서 볼 수 있어요.")
+        else:
+            row = [
+                int(len(notes) + 1), pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d %H:%M"), str(p["day"].date()),
+                t, INFO[t]["name"], period, str(due.date()), round(float(series(t).loc[: p["day"]].iloc[-1]), 4),
+                choice, "오름" if up else "내림", round(p["prob"], 3), round(p["base"], 3), memo,
+                json.dumps({"snap": p["snap"], "dirs": p["dirs"]}, ensure_ascii=False),
+            ]
+            err = save_note(row)
+            if err:
+                st.error(err)
             else:
-                res = f"{'✅' if ex_s[tkr] > 0 else '❌'} {ex_s[tkr]:+.1%}"
-            out.append({"기준일": r["기준일"], "명단": per, "순위": r["순위"], "캐릭터": r["이름"], "결과": res})
-        out = pd.DataFrame(out)
-        if len(out):
-            done = out[~out["결과"].str.startswith("⏳")]
-            if len(done):
-                st.metric("진짜 예측 적중률", f"{done['결과'].str.startswith('✅').mean():.0%}", f"{len(done)}건 채점됨", delta_color="off")
-            st.dataframe(out.iloc[::-1], hide_index=True, width="stretch")
+                st.success(f"저장했어요. {due:%m월 %d일}에 결과 확인 탭에서 채점돼요.")
+    st.markdown("<div class='note'>투자 권유가 아니에요. 실제 돈을 넣기 전에 기록을 충분히 쌓아 확인하세요.</div>", unsafe_allow_html=True)
 
+notes = load_notes()
+graded = []
+for _, r in notes.iterrows():
+    try:
+        graded.append((r, grade(r)))
+    except Exception:  # noqa: BLE001
+        continue
 
-# ------------------------------------------------------------------ 탭4 타임머신
-@st.cache_data(show_spinner=False)
-def bar_returns(px: pd.DataFrame, freq: str) -> np.ndarray:
-    return px.resample(freq).last().pct_change().to_numpy()
+with tab2:
+    page_header("결과 확인", "기록", "fact_check")
+    if not graded:
+        st.markdown("<div class='cardx' style='text-align:center;color:#55514A'>아직 예측이 없어요. 예측하기 탭에서 첫 예측을 남겨 보세요.</div>", unsafe_allow_html=True)
+    for r, g in sorted(graded, key=lambda x: str(x[0]["기준일"]), reverse=True):
+        if g["done"]:
+            badge = ":green-badge[맞음]" if g["mine"] else ":orange-badge[틀림]"
+        else:
+            badge = f":gray-badge[D-{g['left']}]"
+        updown = lambda v: "상승" if v == "오름" else "하락"
+        label = f"{badge} **{r['이름']}** · {r['기간']} · {pct(g['chg'])}"
+        with st.expander(label):
+            meta = (f"<div class='meta2'>{r['기준일']} → {r['마감일']} · 내 예측 <b>{updown(r['내예측'])}</b> · 앱 예측 {updown(r['앱예측'])}"
+                    f" · {'결과' if g['done'] else '지금까지'} {pct(g['chg'])}</div>")
+            if not g["done"]:
+                st.markdown(meta + f"<div class='why'>마감까지 {g['left']}일 남았어요.</div>", unsafe_allow_html=True)
+                continue
+            head = (f"실제로 <b>{updown(g['actual'])}</b>했어요. 나는 {'맞혔고' if g['mine'] else '틀렸고'}, "
+                    f"앱은 {'맞혔어요' if g['app'] else '틀렸어요'}.")
+            if str(r.get("메모", "") or "").strip() and str(r.get("메모")) != "nan":
+                head += f"<br>그때 내 이유: “{str(r['메모']).replace('<', '&lt;')}”"
+            st.markdown(meta + "<div class='why'>" + "<br><br>".join([head] + why(r, g)) + "</div>", unsafe_allow_html=True)
 
-
-def grow(rr: np.ndarray, a: int, b: int, cols) -> float:
-    """a시점 끝에 똑같이 나눠 맡기고 b시점 끝까지 그대로 뒀을 때 몇 배가 되는지 (기록 없는 캐릭터는 빼고 평균)."""
-    if b <= a:
-        return 1.0
-    g = np.prod(1 + rr[a + 1 : b + 1][:, cols], axis=0)
-    return float(np.nanmean(g)) if np.isfinite(g).any() else 1.0
-
-
-def simulate(name: str, t0: int):
-    """t0부터 지금까지: 매번 새 명단으로 갈아타기 / 첫 명단 그대로 두기 / 50명 모두 고르게."""
-    e = ENG[name]
-    rr = bar_returns(prices, e["freq"])
-    h, last = e["h"], e["now_t"]
-    everyone = list(range(len(TICKERS)))
-    first = list(e["hist"][t0]["종합"].nlargest(TOPN).index)
-    swap, alln = [1.0], [1.0]
-    sv = av = 1.0
-    log = []
-    t = t0
-    while t < last:
-        nxt = min(t + h, last)
-        picks = list(e["hist"][t]["종합"].nlargest(TOPN).index)
-        for k in range(t + 1, nxt + 1):
-            swap.append(sv * grow(rr, t, k, picks))
-            alln.append(av * grow(rr, t, k, everyone))
-        g, ga = grow(rr, t, nxt, picks), grow(rr, t, nxt, everyone)
-        log.append({"갈아탄 날": when(name, t), "맡긴 캐릭터": ", ".join(INFO[TICKERS[j]]["name"] for j in picks),
-                    "그 기간 유망주": g - 1, "그 기간 50명": ga - 1})
-        sv, av = sv * g, av * ga
-        t = nxt
-    hold = [1.0] + [grow(rr, t0, k, first) for k in range(t0 + 1, last + 1)]
-    dates = [e["idx"][k] for k in range(t0, last + 1)]
-    dates[-1] = min(dates[-1], prices.index[-1])
-    df = pd.DataFrame({"swap": swap, "hold": hold, "all": alln}, index=pd.DatetimeIndex(dates))
-    return df, pd.DataFrame(log)
-
-
-@st.cache_data(show_spinner="시작한 날마다 결과를 계산하는 중...")
-def all_starts(name: str, day: str) -> pd.DataFrame:
-    e = ENG[name]
-    rows = []
-    for t0 in sorted(e["hist"]):
-        if t0 >= e["now_t"]:
-            continue
-        df, _ = simulate(name, t0)
-        rows.append({"시작": e["idx"][t0], "유망주": df["swap"].iloc[-1], "50명": df["all"].iloc[-1]})
-    return pd.DataFrame(rows).set_index("시작")
-
-
-def won(x: float) -> str:
-    return f"{x:,.0f}원"
-
-
-with tab4:
-    st.markdown(
-        "**과거의 어느 날로 돌아가서**, 그때 앱이 뽑았을 유망주 10명에게 돈을 똑같이 나눠 맡겼다면 "
-        "**지금은 얼마가 됐을까요?** 같은 돈을 50명 모두에게 고르게 나눠 맡긴 경우와 비교해요."
-    )
-    labels = {"다음 주": "매주 새 명단으로 갈아타기", "1개월 뒤": "매달 새 명단으로 갈아타기", "2개월 뒤": "두 달마다 새 명단으로 갈아타기"}
-    sp = st.radio("어떤 명단을 쓸까요?", list(PERIODS), index=1, horizontal=True, key="sim_period",
-                  format_func=lambda n: f"{n} 명단")
-    e = ENG[sp]
-    amount = st.number_input("맡길 돈 (원)", min_value=10_000, max_value=10_000_000_000, value=1_000_000, step=100_000)
-    starts = [t for t in sorted(e["hist"]) if t < e["now_t"]]
-    back = {"다음 주": 52, "1개월 뒤": 12, "2개월 뒤": 12}[sp]
-    default = max(0, len(starts) - back)
-
-    def ago(t):
-        n = e["now_t"] - t
-        return f"{when(sp, t)} (약 {n}{e['unit']} 전)" if e["freq"] == "ME" else f"{when(sp, t)} (약 {n}주 전)"
-
-    t0 = st.selectbox("언제로 돌아갈까요?", starts[::-1], index=len(starts) - 1 - default, format_func=ago)
-    df, log = simulate(sp, t0)
-    v = df * amount
-    sw, ho, al = v.iloc[-1]
-
-    st.markdown(f"#### ⏳ {when(sp, t0)}에 {won(amount)}을 맡겼다면, 지금은")
-    c1, c2 = st.columns(2)
-    c1.metric(f"🔄 {labels[sp]}", won(sw), f"{sw / amount - 1:+.1%}")
-    c2.metric("📌 그때 10명 그대로 두기", won(ho), f"{ho / amount - 1:+.1%}")
-    st.metric("👥 50명 모두에게 고르게 (비교 기준)", won(al), f"{al / amount - 1:+.1%}")
-
-    diff = sw - al
-    if diff >= 0:
-        st.success(f"유망주로 갈아탔다면 50명에게 고르게 맡긴 것보다 **{won(diff)} 더** 불어났어요.")
+with tab3:
+    page_header("내 성적", "기록", "insights")
+    done = [(r, g) for r, g in graded if g["done"]]
+    n = len(done)
+    mine = sum(g["mine"] for _, g in done)
+    app = sum(g["app"] for _, g in done)
+    allup = sum(g["actual"] == "오름" for _, g in done)
+    cells = []
+    for lab, k, sub, color in [
+        ("내 적중률", mine, "내가 맞힌 비율", T["accent"]),
+        ("앱 적중률", app, "같은 건에서 앱", T["ink2"]),
+        ("무조건 상승", allup, "이걸 넘어야 실력", T["ink2"]),
+    ]:
+        val = f"{k / n * 100:.0f}%" if n else "–"
+        cells.append(f"<div class='cardx big'><div class='lab'>{lab}</div><div class='num' style='color:{color}'>{val}</div>"
+                     f"<div class='sub'>{k}/{n}건<br>{sub}</div></div>")
+    st.markdown("<div class='trio'>" + "".join(cells) + "</div>", unsafe_allow_html=True)
+    if n < 20:
+        st.markdown(f"<div class='note'>채점된 기록 {n}건. 20건은 넘어야 운인지 실력인지 조금씩 보여요.</div>", unsafe_allow_html=True)
     else:
-        st.error(f"이 시기에는 유망주로 갈아탄 것이 50명에게 고르게 맡긴 것보다 **{won(-diff)} 덜** 불어났어요.")
+        from math import comb
 
-    chart = v.rename(columns={"swap": f"🔄 {labels[sp]}", "hold": "📌 그대로 두기", "all": "👥 50명 고르게"})
-    st.line_chart(chart, height=260)
-    st.caption("선이 위에 있을수록 돈이 더 많이 불어난 거예요.")
-
-    with st.expander(f"🔄 갈아탄 기록 보기 ({len(log)}번)"):
-        st.dataframe(log.iloc[::-1].style.format({"그 기간 유망주": "{:+.1%}", "그 기간 50명": "{:+.1%}"}),
-                     hide_index=True, width="stretch")
-
-    st.markdown("#### 📅 시작한 날에 따라 얼마나 달라질까?")
-    summ = all_starts(sp, str(base_day.date()))
-    win_rate = (summ["유망주"] > summ["50명"]).mean()
-    st.markdown(
-        f"돌아갈 수 있는 **{len(summ)}개 시점** 각각에서 시작해 지금까지 갈아탔다면, "
-        f"**{win_rate:.0%}**의 시점에서 50명에게 고르게 맡긴 것보다 나았어요."
-    )
-    bars = ((summ["유망주"] - summ["50명"]) * 100).rename("50명보다 몇 % 더 불었나")
-    bars.index = bars.index.strftime("%y.%m.%d" if e["freq"] != "ME" else "%y.%m")
-    st.bar_chart(bars, height=200)
-    st.caption("막대 하나 = 그날 시작했을 때의 결과. 위로 가면 유망주가 나았고, 아래로 가면 50명 고르게가 나았던 시기예요.")
-    st.info(
-        "과거에 잘 맞았다고 앞으로도 그렇다는 보장은 없어요. 시기에 따라 좋을 때와 나쁠 때가 섞여 있으니, "
-        "위 막대에서 둘 다 보고 판단해 주세요. 수수료나 세금 같은 비용은 빼고 계산했어요."
-    )
-
-st.divider()
-st.caption("과거 기록으로 계산한 재미용 참고 자료예요. 미래를 보장하지 않아요.")
+        p_luck = sum(comb(n, k) for k in range(mine, n + 1)) / 2**n
+        st.markdown(f"<div class='note'>동전 던지기로 이만큼 맞힐 확률 {p_luck * 100:.1f}%. 낮을수록 운이 아닐 가능성이 커요.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='note'>투자 권유가 아니에요. 실제 돈을 넣기 전에 기록을 충분히 쌓아 확인하세요.</div>", unsafe_allow_html=True)

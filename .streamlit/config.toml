@@ -1,0 +1,9 @@
+[theme]
+base = "light"
+primaryColor = "#D97757"
+backgroundColor = "#FAF9F5"
+secondaryBackgroundColor = "#F2EFE9"
+textColor = "#191918"
+borderColor = "#DCD8CE"
+baseRadius = "12px"
+font = "Pretendard Variable:https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css"
