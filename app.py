@@ -29,7 +29,7 @@ st.markdown(
     f"""
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,1,0" />
 <style>
-.block-container {{ padding-top: 2.2rem; max-width: 760px; }}
+.block-container {{ padding-top: 4.2rem; max-width: 760px; }}
 html, body, [class*="css"] {{ font-variant-numeric: tabular-nums; }}
 .ph {{ display:flex; align-items:center; gap:14px; padding-bottom:12px; margin-bottom:6px;
       border-bottom:1px solid {T['line']}; position:relative; }}
@@ -92,7 +92,9 @@ div[data-testid="stTabs"] button p {{ font-weight:700; font-size:1rem; }}
 .st-key-up button {{ background:{T['sage_l']}; color:{T['sage']}; border:none; }}
 .st-key-down button {{ background:{T['accent_l']}; color:{T['accent_d']}; border:none; }}
 @media (max-width:640px) {{
-  .block-container {{ padding-left:.9rem; padding-right:.9rem; padding-top:1.2rem; }}
+  .block-container {{ padding-left:.9rem; padding-right:.9rem; padding-top:3.9rem; }}
+  div[data-testid="stTabs"] [role=tablist] {{ gap:.9rem; }}
+  div[data-testid="stTabs"] button p {{ font-size:.92rem; }}
   .ph-t {{ font-size:1.35rem; }}
   .big .num {{ font-size:1.5rem; }}
   .trio .big .num {{ font-size:1.3rem; }}
